@@ -70,7 +70,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private lateinit var locationManager: LocationManager
     private lateinit var sensorManager: SensorManager
 
-    private val route = mutableListOf<Pair<Double, Double>>()
+    private val route = mutableListOf<RoutePoint>()
     private var previousLocation: Location? = null
     private val gravityVector = FloatArray(3)
     private var hasGravity = false
@@ -221,7 +221,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
             if (previous != null && speedKmh > MIN_MOVING_KMH) distance += previous.distanceTo(location)
             if (previous == null || speedKmh > MIN_MOVING_KMH) {
                 previousLocation = location
-                route.add(location.latitude to location.longitude)
+                route.add(RoutePoint(location.latitude, location.longitude, speedKmh))
             }
         }
         RideHub.ride.value = state.copy(

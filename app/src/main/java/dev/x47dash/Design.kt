@@ -1,5 +1,8 @@
 package dev.x47dash
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.DeviceFontFamilyName
@@ -130,15 +135,28 @@ fun ScreenHeader(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-fun RouteTrace(route: List<Pair<Double, Double>>, modifier: Modifier) {
-    val accent = LocalAccent.current
+fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, interactive: Boolean = false) {
     if (route.size < 2) {
         Text("Not enough GPS points to draw this route.", color = Palette.Fog, fontSize = 14.sp, modifier = modifier)
         return
     }
+    val context = LocalContext.current
+    val online = remember { hasInternet(context) }
+    if (online) RouteMap(route, modifier, interactive) else BasicRouteTrace(route, modifier)
+}
+
+private fun hasInternet(context: Context): Boolean {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
+
+@Composable
+private fun BasicRouteTrace(route: List<RoutePoint>, modifier: Modifier) {
+    val accent = LocalAccent.current
     Canvas(modifier.padding(6.dp)) {
-        val latitudes = route.map { point -> point.first }
-        val longitudes = route.map { point -> point.second }
+        val latitudes = route.map { point -> point.latitude }
+        val longitudes = route.map { point -> point.longitude }
         val minLatitude = latitudes.min()
         val maxLatitude = latitudes.max()
         val minLongitude = longitudes.min()
@@ -149,9 +167,9 @@ fun RouteTrace(route: List<Pair<Double, Double>>, modifier: Modifier) {
         val offsetX = (size.width - spanX * scale) / 2
         val offsetY = (size.height - spanY * scale) / 2
 
-        fun toOffset(point: Pair<Double, Double>) = Offset(
-            (offsetX + (point.second - minLongitude) * longitudeScale * scale).toFloat(),
-            (offsetY + (maxLatitude - point.first) * scale).toFloat(),
+        fun toOffset(point: RoutePoint) = Offset(
+            (offsetX + (point.longitude - minLongitude) * longitudeScale * scale).toFloat(),
+            (offsetY + (maxLatitude - point.latitude) * scale).toFloat(),
         )
 
         val path = Path().apply {

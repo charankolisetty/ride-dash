@@ -536,7 +536,7 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     header()
-                    RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f))
+                    RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f), interactive = true)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     stats(3)
@@ -546,7 +546,7 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 header()
-                RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f))
+                RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f), interactive = true)
                 stats(3)
                 actions()
             }

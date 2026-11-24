@@ -5,6 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class RoutePoint(val latitude: Double, val longitude: Double, val speedKmh: Float?)
+
 data class RideRecord(
     val startedAtMillis: Long,
     val durationMillis: Long,
@@ -15,7 +17,7 @@ data class RideRecord(
     val maxGForce: Float,
     val bestZeroTo60: Float?,
     val bestZeroTo100: Float?,
-    val route: List<Pair<Double, Double>>,
+    val route: List<RoutePoint>,
 )
 
 object RideStore {
@@ -23,7 +25,11 @@ object RideStore {
 
     fun save(context: Context, record: RideRecord) {
         val route = JSONArray()
-        record.route.forEach { (latitude, longitude) -> route.put(JSONArray().put(latitude).put(longitude)) }
+        record.route.forEach { point ->
+            val entry = JSONArray().put(point.latitude).put(point.longitude)
+            point.speedKmh?.let { speed -> entry.put(speed.toDouble()) }
+            route.put(entry)
+        }
         val json = JSONObject()
             .put("startedAtMillis", record.startedAtMillis)
             .put("durationMillis", record.durationMillis)
@@ -47,7 +53,7 @@ object RideStore {
         val routeArray = json.getJSONArray("route")
         val route = (0 until routeArray.length()).map { index ->
             val point = routeArray.getJSONArray(index)
-            point.getDouble(0) to point.getDouble(1)
+            RoutePoint(point.getDouble(0), point.getDouble(1), if (point.length() > 2) point.getDouble(2).toFloat() else null)
         }
         fun optionalFloat(key: String) = if (json.isNull(key)) null else json.getDouble(key).toFloat()
         return RideRecord(

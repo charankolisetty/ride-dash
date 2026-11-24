@@ -83,7 +83,7 @@ private fun RideItem(ride: RideRecord, expanded: Boolean, onToggle: () -> Unit) 
                 Stat("0 to 60", secondsText(ride.bestZeroTo60), ride.bestZeroTo60?.let { "s" }, Modifier.weight(1f), valueSize = 20.sp)
                 Stat("0 to 100", secondsText(ride.bestZeroTo100), ride.bestZeroTo100?.let { "s" }, Modifier.weight(2f), valueSize = 20.sp)
             }
-            RouteTrace(ride.route, Modifier.fillMaxWidth().height(220.dp))
+            RouteTrace(ride.route, Modifier.fillMaxWidth().height(260.dp), interactive = true)
             val context = LocalContext.current
             Text(
                 "Share GPX",
