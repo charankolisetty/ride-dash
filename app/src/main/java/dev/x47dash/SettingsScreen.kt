@@ -18,8 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,11 +49,11 @@ private data class SetupCheck(
 @Composable
 fun SettingsScreen(
     activity: MainActivity,
-    accent: Color,
     accentIndex: Int,
     onAccentChange: (Int) -> Unit,
     onBack: () -> Unit,
 ) {
+    val accent = LocalAccent.current
     var refreshKey by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
     var autoStart by remember { mutableStateOf(Prefs.autoStart(activity)) }
@@ -60,24 +61,24 @@ fun SettingsScreen(
     val checks = remember(refreshKey) { setupChecks(activity) }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         ScreenHeader("Settings", onBack)
 
-        SectionTitle("Accent colour")
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle("Colour")
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             ACCENTS.forEachIndexed { index, option ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(option.color)
-                            .border(3.dp, if (index == accentIndex) Color.White else Color.Transparent, CircleShape)
-                            .clickable { onAccentChange(index) }
+                            .background(Brush.linearGradient(listOf(option.start, option.end)))
+                            .border(3.dp, if (index == accentIndex) Palette.Paper else Color.Transparent, CircleShape)
+                            .clickable(onClickLabel = option.name) { onAccentChange(index) }
                     )
-                    Text(option.name, color = MutedColor, fontSize = 11.sp)
+                    Text(option.name, color = if (index == accentIndex) Palette.Paper else Palette.Fog, fontSize = 12.sp)
                 }
             }
         }
@@ -88,34 +89,34 @@ fun SettingsScreen(
                 val selected = option == orientation
                 Text(
                     option.label,
-                    color = if (selected) Color.Black else Color.White,
+                    color = if (selected) Palette.Void else Palette.Paper,
                     fontSize = 16.sp,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (selected) accent else PanelColor)
+                        .clip(RoundedCornerShape(22.dp))
+                        .then(if (selected) Modifier.background(accent.brush()) else Modifier.background(Palette.Graphite))
                         .clickable {
                             orientation = option
                             Prefs.setOrientation(activity, option)
                             activity.applyOrientation()
                         }
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             }
         }
-        Text(
-            "Landscape turns the dashboard sideways even when auto rotate is off.",
-            color = MutedColor,
-            fontSize = 14.sp,
-        )
+        Text("Landscape keeps the dashboard sideways even when auto rotate is off.", color = Palette.Fog, fontSize = 14.sp)
 
         SectionTitle("Ride start")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Open on bike charger", color = Color.White, fontSize = 17.sp)
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Palette.Graphite).padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Open on bike charger", color = Palette.Paper, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Text(
                     "Plugging in opens the dashboard and starts a ride. Unplugging for a minute ends it.",
-                    color = MutedColor,
-                    fontSize = 14.sp,
+                    color = Palette.Fog,
+                    fontSize = 13.sp,
                 )
             }
             Switch(
@@ -125,15 +126,22 @@ fun SettingsScreen(
                     Prefs.setAutoStart(activity, enabled)
                     RideService.send(activity, if (enabled) RideService.ACTION_STANDBY else RideService.ACTION_SHUTDOWN)
                 },
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = accent.start,
+                    checkedThumbColor = Palette.Paper,
+                    uncheckedTrackColor = Palette.GraphiteLine,
+                    uncheckedThumbColor = Palette.Fog,
+                    uncheckedBorderColor = Color.Transparent,
+                ),
             )
         }
 
         SectionTitle("Setup")
-        checks.forEach { check -> SetupRow(check, accent) }
+        checks.forEach { check -> SetupRow(check) }
         Text(
             "On Xiaomi phones, also turn on Autostart and set Battery saver to No restrictions for X47 Dash. " +
                 "Otherwise the phone may stop it in the background.",
-            color = MutedColor,
+            color = Palette.Fog,
             fontSize = 14.sp,
         )
     }
@@ -141,27 +149,38 @@ fun SettingsScreen(
 
 @Composable
 private fun SectionTitle(title: String) {
-    Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Text(title, color = Palette.Paper, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
-private fun SetupRow(check: SetupCheck, accent: Color) {
+private fun SetupRow(check: SetupCheck) {
+    val accent = LocalAccent.current
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(PanelColor)
-            .padding(14.dp),
+            .clip(RoundedCornerShape(24.dp))
+            .background(Palette.Graphite)
+            .padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(check.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(check.detail, color = MutedColor, fontSize = 13.sp)
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(check.title, color = Palette.Paper, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(check.detail, color = Palette.Fog, fontSize = 13.sp)
         }
         if (check.isDone == true) {
-            Text("Done", color = accent, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp))
+            Text("On", color = accent.end, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         } else {
-            OutlinedButton(onClick = check.action) { Text("Open", color = accent) }
+            Text(
+                "Open",
+                color = Palette.Void,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Palette.Paper)
+                    .clickable(onClick = check.action)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            )
         }
     }
 }
@@ -174,13 +193,13 @@ private fun setupChecks(activity: MainActivity): List<SetupCheck> = listOf(
         action = { activity.requestLocation() },
     ),
     SetupCheck(
-        title = "Notification access",
-        detail = "Next turn from Google Maps, music controls and caller names.",
+        title = "Maps link",
+        detail = "Notification access for the next turn from Google Maps, music controls and caller names.",
         isDone = NotificationManagerCompat.getEnabledListenerPackages(activity).contains(activity.packageName),
         action = { activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
     ),
     SetupCheck(
-        title = "Split screen helper",
+        title = "Split screen",
         detail = "Puts the dashboard and Google Maps side by side. Turn on X47 Dash split screen in Accessibility.",
         isDone = SplitScreenService.isEnabled,
         action = { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },

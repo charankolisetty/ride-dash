@@ -244,18 +244,22 @@ class RideService : Service(), LocationListener, SensorEventListener {
             launchReached60 = true
             val seconds = crossingSeconds(60f)
             val state = RideHub.ride.value
+            val best = minOf(seconds, state.bestZeroTo60 ?: seconds)
             RideHub.ride.value = state.copy(
                 lastZeroTo60 = seconds,
-                bestZeroTo60 = minOf(seconds, state.bestZeroTo60 ?: seconds),
+                bestZeroTo60 = best,
+                lastLaunch = LaunchResult("0 to 60 km/h", seconds, best, System.currentTimeMillis()),
             )
         }
         if (speedKmh >= 100f) {
             launchArmed = false
             val seconds = crossingSeconds(100f)
             val state = RideHub.ride.value
+            val best = minOf(seconds, state.bestZeroTo100 ?: seconds)
             RideHub.ride.value = state.copy(
                 lastZeroTo100 = seconds,
-                bestZeroTo100 = minOf(seconds, state.bestZeroTo100 ?: seconds),
+                bestZeroTo100 = best,
+                lastLaunch = LaunchResult("0 to 100 km/h", seconds, best, System.currentTimeMillis()),
             )
         }
     }

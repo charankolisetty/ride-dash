@@ -1,11 +1,12 @@
 package dev.x47dash
 
-import android.content.Context
-import android.os.BatteryManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -22,308 +23,366 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.launch
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-private const val MAX_GAUGE_LEAN = 60f
-private val COMPASS_POINTS = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+private const val MAX_RING_SPEED_KMH = 160f
+private const val LAUNCH_FLASH_MILLIS = 6_000L
+private const val HOLD_TO_END_MILLIS = 1_200
 private const val EMPTY_VALUE = "—"
+private val COMPASS_POINTS = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 @Composable
-fun DashScreen(activity: MainActivity, accent: Color, onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
+fun DashScreen(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
     val ride by RideHub.ride.collectAsState()
+    val callerName by RideHub.callerName.collectAsState()
+    Box(Modifier.fillMaxSize()) {
+        if (ride.isRiding) RideView(activity, ride) else GarageView(activity, onOpenRides, onOpenSettings)
+        callerName?.let { name ->
+            CallerBanner(name, Modifier.align(Alignment.TopCenter).padding(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun RideView(activity: MainActivity, ride: RideState) {
     val nextTurn by RideHub.nextTurn.collectAsState()
     val nowPlaying by RideHub.nowPlaying.collectAsState()
-    val callerName by RideHub.callerName.collectAsState()
     val nowMillis = rememberNow()
+    val launch = ride.lastLaunch?.takeIf { result -> nowMillis - result.atMillis < LAUNCH_FLASH_MILLIS }
 
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
         val landscape = maxWidth > maxHeight * 1.3f && maxHeight < 520.dp
         val compact = !landscape && maxHeight < 520.dp
-        val speedFontSize = with(LocalDensity.current) {
-            (maxHeight * when { landscape -> 0.30f; compact -> 0.22f; else -> 0.15f }).toSp()
-        }
-        if (landscape) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        when {
+            landscape -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(
                     Modifier.weight(1f).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceEvenly,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    SpeedReadout(ride, accent, speedFontSize)
-                    LeanGauge(ride, accent)
+                    SpeedRing(ride, Modifier.fillMaxHeight(0.72f))
+                    LeanHorizon(ride)
                 }
-                Column(Modifier.weight(1.2f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                    NextTurnCard(nextTurn, accent, compact = true, onOpenMaps = activity::openMaps)
-                    LaunchPanel(ride, accent)
-                    WideStats(ride, nowMillis, activity, accent)
-                    MusicBar(nowPlaying, accent)
-                    RideControls(ride.isRiding, accent, activity, onOpenRides, onOpenSettings, inline = true)
+                Column(Modifier.weight(1.15f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    TurnPanel(nextTurn, activity::openMaps)
+                    if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis)
+                    nowPlaying?.let { playing -> MusicPill(playing) } ?: Spacer(Modifier.height(1.dp))
+                    RideActions(activity)
                 }
             }
-        } else {
-            Column(
+            compact -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    SpeedRing(ride, Modifier.fillMaxHeight(0.95f))
+                    Spacer(Modifier.width(20.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Stat("Lean", leanText(ride.leanDegrees), valueSize = 30.sp)
+                        if (launch != null) {
+                            Stat(launch.label, "%.1f".format(launch.seconds), "s", valueColor = LocalAccent.current.end)
+                        } else {
+                            Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km")
+                        }
+                        Stat("Ride time", rideTimeText(ride, nowMillis))
+                    }
+                }
+                RideActions(activity)
+            }
+            else -> Column(
                 Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                NextTurnCard(nextTurn, accent, compact, onOpenMaps = activity::openMaps)
-                SpeedReadout(ride, accent, speedFontSize)
-                if (compact) {
-                    CompactStats(ride, nowMillis, activity)
-                } else {
-                    LeanGauge(ride, accent)
-                    LaunchPanel(ride, accent)
-                    StatsGrid(ride, nowMillis, activity, accent)
-                }
-                MusicBar(nowPlaying, accent)
-                RideControls(ride.isRiding, accent, activity, onOpenRides, onOpenSettings, inline = false)
+                TurnPanel(nextTurn, activity::openMaps)
+                SpeedRing(ride, Modifier.fillMaxWidth(0.84f))
+                LeanHorizon(ride)
+                if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis)
+                nowPlaying?.let { playing -> MusicPill(playing) }
+                RideActions(activity)
             }
         }
-        callerName?.let { name -> CallerBanner(name, accent, Modifier.align(Alignment.TopCenter)) }
     }
 }
 
 @Composable
-private fun NextTurnCard(nextTurn: NextTurn?, accent: Color, compact: Boolean, onOpenMaps: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
+private fun SpeedRing(ride: RideState, modifier: Modifier) {
+    val accent = LocalAccent.current
+    val speed by animateFloatAsState(ride.speedKmh, tween(900, easing = LinearEasing), label = "speed")
+    BoxWithConstraints(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+        val diameter = maxWidth
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = size.minDimension * 0.05f
+            val inset = stroke * 1.8f
+            val arcTopLeft = Offset(inset, inset)
+            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+            val radius = arcSize.width / 2
+            drawArc(Palette.GraphiteLine, 135f, 270f, false, arcTopLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            for (tick in 0..8) {
+                val angle = Math.toRadians(135.0 + 270.0 * tick / 8)
+                val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
+                drawLine(
+                    Palette.Fog.copy(alpha = 0.45f),
+                    center + direction * (radius + stroke * 0.95f),
+                    center + direction * (radius + stroke * 1.55f),
+                    strokeWidth = stroke * 0.14f,
+                    cap = StrokeCap.Round,
+                )
+            }
+            val fraction = (speed / MAX_RING_SPEED_KMH).coerceIn(0f, 1f)
+            if (fraction > 0.003f) {
+                // The sweep gradient wraps at 0°, so the arc starts 10° in to keep its round cap off the seam.
+                val spectrum = Brush.sweepGradient(
+                    0f to accent.start,
+                    0.028f to accent.start,
+                    0.778f to accent.end,
+                    0.97f to accent.end,
+                    1f to accent.start,
+                )
+                rotate(125f) {
+                    drawArc(spectrum, 10f, 270f * fraction, false, arcTopLeft, arcSize, alpha = 0.14f, style = Stroke(stroke * 2.6f, cap = StrokeCap.Round))
+                    drawArc(spectrum, 10f, 270f * fraction, false, arcTopLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                }
+                val tipAngle = Math.toRadians(135.0 + 270.0 * fraction)
+                drawCircle(Palette.Paper, stroke * 0.38f, center + Offset(cos(tipAngle).toFloat(), sin(tipAngle).toFloat()) * radius)
+            }
+        }
+        val speedSize = with(LocalDensity.current) { (diameter * 0.34f).toSp() }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(speed.roundToInt().toString(), style = numberStyle(speedSize))
+            Text(
+                if (ride.hasGpsFix) "km/h" else "Finding GPS",
+                color = if (ride.hasGpsFix) Palette.Fog else accent.end,
+                fontSize = 16.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LeanHorizon(ride: RideState) {
+    val accent = LocalAccent.current
+    val lean by animateFloatAsState(ride.leanDegrees, tween(120), label = "lean")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        LeanSide("Left", lean.coerceAtLeast(0f), ride.maxLeanLeft, lean >= 1f, Alignment.Start)
+        Canvas(Modifier.weight(1f).height(44.dp)) {
+            val half = size.width * 0.44f
+            drawLine(
+                Palette.GraphiteLine,
+                Offset(center.x - half, center.y),
+                Offset(center.x + half, center.y),
+                strokeWidth = 2.dp.toPx(),
+            )
+            rotate(-lean) {
+                drawLine(
+                    Brush.horizontalGradient(listOf(accent.start, accent.end), center.x - half, center.x + half),
+                    Offset(center.x - half, center.y),
+                    Offset(center.x + half, center.y),
+                    strokeWidth = 5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+            drawCircle(Palette.Paper, 4.dp.toPx(), center)
+        }
+        LeanSide("Right", (-lean).coerceAtLeast(0f), ride.maxLeanRight, lean <= -1f, Alignment.End)
+    }
+}
+
+@Composable
+private fun LeanSide(label: String, degrees: Float, maxDegrees: Float, active: Boolean, alignment: Alignment.Horizontal) {
+    Column(Modifier.width(72.dp), horizontalAlignment = alignment) {
+        Text(label, color = Palette.Fog, fontSize = 12.sp)
+        Text("${degrees.roundToInt()}°", style = numberStyle(30.sp), color = if (active) Palette.Paper else Palette.Fog)
+        Text("max ${maxDegrees.roundToInt()}°", color = Palette.Fog, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun TripStats(ride: RideState, nowMillis: Long) {
+    Row(Modifier.fillMaxWidth()) {
+        Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f))
+        Stat("Ride time", rideTimeText(ride, nowMillis), modifier = Modifier.weight(1f))
+        Stat("Heading", headingText(ride.headingDegrees), modifier = Modifier.weight(0.8f))
+        Stat("Time", formatTime("h:mm", nowMillis), formatTime("a", nowMillis), Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun LaunchFlash(launch: LaunchResult) {
+    val accent = LocalAccent.current
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(PanelColor)
-            .border(1.dp, accent.copy(alpha = 0.4f), shape)
-            .clickable(onClick = onOpenMaps)
-            .padding(16.dp),
+            .clip(RoundedCornerShape(24.dp))
+            .background(accent.brush())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (nextTurn == null) {
-            Column(Modifier.weight(1f)) {
-                Text("No route", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Tap to open Google Maps and start navigation.", color = MutedColor, fontSize = 14.sp)
-            }
-            return@Row
-        }
-        nextTurn.arrow?.let { arrow ->
-            Image(
-                bitmap = arrow.asImageBitmap(),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(accent),
-                modifier = Modifier.size(if (compact) 48.dp else 64.dp),
-            )
-            Spacer(Modifier.width(16.dp))
-        }
         Column(Modifier.weight(1f)) {
-            Text(
-                nextTurn.distance,
-                color = Color.White,
-                fontSize = if (compact) 26.sp else 34.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            Text(launch.label, color = Palette.Void, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Best this ride %.1f s".format(launch.bestSeconds), color = Palette.Void.copy(alpha = 0.7f), fontSize = 13.sp)
+        }
+        Text("%.1f".format(launch.seconds), style = numberStyle(40.sp, FontWeight.Bold), color = Palette.Void)
+        Text(" s", color = Palette.Void, fontSize = 18.sp)
+    }
+}
+
+@Composable
+private fun TurnPanel(nextTurn: NextTurn?, onOpenMaps: () -> Unit) {
+    val accent = LocalAccent.current
+    if (nextTurn == null) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Palette.Graphite)
+                .clickable(onClick = onOpenMaps)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Place, contentDescription = null, tint = accent.end, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Text("Open Google Maps to navigate", color = Palette.Paper, fontSize = 16.sp)
+        }
+        return
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Palette.Graphite)
+            .clickable(onClick = onOpenMaps)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(accent.brush()),
+            contentAlignment = Alignment.Center,
+        ) {
+            nextTurn.arrow?.let { arrow ->
+                Image(
+                    bitmap = arrow.asImageBitmap(),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(Palette.Void),
+                    modifier = Modifier.size(40.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(nextTurn.distance, style = numberStyle(32.sp, FontWeight.Bold), maxLines = 1)
             Text(
                 nextTurn.instruction,
-                color = Color.White.copy(alpha = 0.85f),
+                color = Palette.Paper.copy(alpha = 0.85f),
                 fontSize = 16.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (nextTurn.eta.isNotBlank()) {
-                Text(nextTurn.eta, color = accent, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
         }
-    }
-}
-
-@Composable
-private fun SpeedReadout(ride: RideState, accent: Color, fontSize: TextUnit) {
-    val waitingForGps = ride.isRiding && !ride.hasGpsFix
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            ride.speedKmh.roundToInt().toString(),
-            color = Color.White,
-            fontSize = fontSize,
-            lineHeight = fontSize,
-            fontWeight = FontWeight.Black,
-            style = TextStyle(
-                shadow = Shadow(color = accent, blurRadius = 48f),
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
-        Text(
-            if (waitingForGps) "Waiting for GPS" else "km/h",
-            color = if (waitingForGps) accent else MutedColor,
-            fontSize = 16.sp,
-        )
-    }
-}
-
-@Composable
-private fun LeanGauge(ride: RideState, accent: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.fillMaxWidth(0.6f).aspectRatio(2.2f)) {
-            val strokeWidth = 12.dp.toPx()
-            val diameter = minOf(size.width, size.height * 2f) - strokeWidth
-            val topLeft = Offset((size.width - diameter) / 2f, strokeWidth / 2f)
-            val arcSize = Size(diameter, diameter)
-            val stroke = Stroke(strokeWidth, cap = StrokeCap.Round)
-            drawArc(Color.White.copy(alpha = 0.10f), 180f, 180f, false, topLeft, arcSize, style = stroke)
-            val sweep = ride.leanDegrees.coerceIn(-MAX_GAUGE_LEAN, MAX_GAUGE_LEAN) / MAX_GAUGE_LEAN * 90f
-            drawArc(accent, 270f, -sweep, false, topLeft, arcSize, style = stroke)
+        if (nextTurn.eta.isNotBlank()) {
+            Text(
+                nextTurn.eta,
+                color = Palette.Fog,
+                fontSize = 13.sp,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 96.dp).padding(start = 8.dp),
+            )
         }
-        Text(leanText(ride.leanDegrees), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "Max lean  L ${ride.maxLeanLeft.roundToInt()}°   R ${ride.maxLeanRight.roundToInt()}°",
-            color = MutedColor,
-            fontSize = 14.sp,
-        )
-    }
-}
-
-@Composable
-private fun LaunchPanel(ride: RideState, accent: Color) {
-    Row(Modifier.fillMaxWidth()) {
-        Metric("0 to 60", secondsText(ride.lastZeroTo60), "Best ${secondsText(ride.bestZeroTo60)}", accent, Modifier.weight(1f))
-        Metric("0 to 100", secondsText(ride.lastZeroTo100), "Best ${secondsText(ride.bestZeroTo100)}", accent, Modifier.weight(1f))
-        Metric("G force", "%.2f".format(ride.gForce), "Max %.2f".format(ride.maxGForce), accent, Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun StatsGrid(ride: RideState, nowMillis: Long, context: Context, accent: Color) {
-    val battery = rememberBattery(nowMillis, context)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            Metric("Distance", distanceText(ride.distanceMeters), null, accent, Modifier.weight(1f))
-            Metric("Ride time", rideTimeText(ride, nowMillis), null, accent, Modifier.weight(1f))
-            Metric("Heading", headingText(ride.headingDegrees), null, accent, Modifier.weight(1f))
-        }
-        Row(Modifier.fillMaxWidth()) {
-            Metric("Altitude", ride.altitudeMeters?.let { altitude -> "${altitude.roundToInt()} m" } ?: EMPTY_VALUE, null, accent, Modifier.weight(1f))
-            Metric("Phone", "$battery%", null, accent, Modifier.weight(1f))
-            Metric("Time", clockText(nowMillis), null, accent, Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun WideStats(ride: RideState, nowMillis: Long, context: Context, accent: Color) {
-    val battery = rememberBattery(nowMillis, context)
-    Row(Modifier.fillMaxWidth()) {
-        Metric("Distance", distanceText(ride.distanceMeters), null, accent, Modifier.weight(1f))
-        Metric("Ride time", rideTimeText(ride, nowMillis), null, accent, Modifier.weight(1f))
-        Metric("Heading", headingText(ride.headingDegrees), null, accent, Modifier.weight(1f))
-        Metric("Phone", "$battery%", null, accent, Modifier.weight(1f))
-        Metric("Time", clockText(nowMillis), null, accent, Modifier.weight(1.2f))
-    }
-}
-
-@Composable
-private fun CompactStats(ride: RideState, nowMillis: Long, context: Context) {
-    val battery = rememberBattery(nowMillis, context)
-    Row(Modifier.fillMaxWidth()) {
-        Metric("Lean", leanText(ride.leanDegrees), null, Color.Unspecified, Modifier.weight(1f))
-        Metric("Distance", distanceText(ride.distanceMeters), null, Color.Unspecified, Modifier.weight(1f))
-        Metric("Ride time", rideTimeText(ride, nowMillis), null, Color.Unspecified, Modifier.weight(1f))
-        Metric("Phone", "$battery%", null, Color.Unspecified, Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun rememberBattery(nowMillis: Long, context: Context): Int = remember(nowMillis / 30_000) {
-    context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-}
-
-@Composable
-private fun Metric(label: String, value: String, detail: String?, accent: Color, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = MutedColor, fontSize = 12.sp, maxLines = 1)
-        Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        detail?.let { detailText -> Text(detailText, color = accent, fontSize = 12.sp, maxLines = 1) }
     }
 }
 
 private enum class MediaGlyph(val label: String) { Previous("Previous track"), Play("Play"), Pause("Pause"), Next("Next track") }
 
 @Composable
-private fun MusicBar(nowPlaying: NowPlaying?, accent: Color) {
+private fun MusicPill(nowPlaying: NowPlaying) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(PanelColor)
-            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .clip(RoundedCornerShape(28.dp))
+            .background(Palette.Graphite)
+            .padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                nowPlaying?.title?.ifBlank { null } ?: "Nothing playing",
-                color = Color.White,
-                fontSize = 16.sp,
+                nowPlaying.title.ifBlank { "Unknown track" },
+                color = Palette.Paper,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            nowPlaying?.artist?.takeIf { artist -> artist.isNotBlank() }?.let { artist ->
-                Text(artist, color = MutedColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (nowPlaying.artist.isNotBlank()) {
+                Text(nowPlaying.artist, color = Palette.Fog, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        MediaButton(MediaGlyph.Previous, accent) { RideHub.mediaController?.transportControls?.skipToPrevious() }
-        if (nowPlaying?.isPlaying == true) {
-            MediaButton(MediaGlyph.Pause, accent) { RideHub.mediaController?.transportControls?.pause() }
+        MediaButton(MediaGlyph.Previous) { RideHub.mediaController?.transportControls?.skipToPrevious() }
+        if (nowPlaying.isPlaying) {
+            MediaButton(MediaGlyph.Pause) { RideHub.mediaController?.transportControls?.pause() }
         } else {
-            MediaButton(MediaGlyph.Play, accent) { RideHub.mediaController?.transportControls?.play() }
+            MediaButton(MediaGlyph.Play) { RideHub.mediaController?.transportControls?.play() }
         }
-        MediaButton(MediaGlyph.Next, accent) { RideHub.mediaController?.transportControls?.skipToNext() }
+        MediaButton(MediaGlyph.Next) { RideHub.mediaController?.transportControls?.skipToNext() }
     }
 }
 
 @Composable
-private fun MediaButton(glyph: MediaGlyph, accent: Color, onClick: () -> Unit) {
+private fun MediaButton(glyph: MediaGlyph, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(56.dp)
+            .size(52.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .semantics { contentDescription = glyph.label },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(22.dp)) {
+        Canvas(Modifier.size(18.dp)) {
             val width = size.width
             val height = size.height
+            val color = Palette.Paper
             fun triangle(left: Float, right: Float, pointingRight: Boolean) = Path().apply {
                 if (pointingRight) {
                     moveTo(left, 0f); lineTo(right, height / 2f); lineTo(left, height)
@@ -333,18 +392,18 @@ private fun MediaButton(glyph: MediaGlyph, accent: Color, onClick: () -> Unit) {
                 close()
             }
             when (glyph) {
-                MediaGlyph.Play -> drawPath(triangle(width * 0.15f, width * 0.95f, true), accent)
+                MediaGlyph.Play -> drawPath(triangle(width * 0.15f, width * 0.95f, true), color)
                 MediaGlyph.Pause -> {
-                    drawRect(accent, Offset(width * 0.15f, 0f), Size(width * 0.25f, height))
-                    drawRect(accent, Offset(width * 0.6f, 0f), Size(width * 0.25f, height))
+                    drawRect(color, Offset(width * 0.15f, 0f), Size(width * 0.25f, height))
+                    drawRect(color, Offset(width * 0.6f, 0f), Size(width * 0.25f, height))
                 }
                 MediaGlyph.Next -> {
-                    drawPath(triangle(0f, width * 0.75f, true), accent)
-                    drawRect(accent, Offset(width * 0.8f, 0f), Size(width * 0.2f, height))
+                    drawPath(triangle(0f, width * 0.75f, true), color)
+                    drawRect(color, Offset(width * 0.8f, 0f), Size(width * 0.2f, height))
                 }
                 MediaGlyph.Previous -> {
-                    drawRect(accent, Offset(0f, 0f), Size(width * 0.2f, height))
-                    drawPath(triangle(width * 0.25f, width, false), accent)
+                    drawRect(color, Offset(0f, 0f), Size(width * 0.2f, height))
+                    drawPath(triangle(width * 0.25f, width, false), color)
                 }
             }
         }
@@ -352,79 +411,212 @@ private fun MediaButton(glyph: MediaGlyph, accent: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RideControls(
-    isRiding: Boolean,
-    accent: Color,
-    activity: MainActivity,
-    onOpenRides: () -> Unit,
-    onOpenSettings: () -> Unit,
-    inline: Boolean,
-) {
-    if (isRiding) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HoldToEndButton(accent, Modifier.weight(1f)) { activity.stopRide() }
-            OutlinedButton(onClick = activity::openMaps, modifier = Modifier.height(56.dp)) {
-                Text("Maps", color = accent, fontSize = 16.sp)
-            }
-        }
-        return
-    }
-    val startButton = @Composable { modifier: Modifier ->
-        Button(
-            onClick = { activity.startRide(byCharger = false) },
-            modifier = modifier.height(if (inline) 56.dp else 64.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
-            shape = RoundedCornerShape(20.dp),
-        ) {
-            Text("Start ride", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-    val ridesButton = @Composable { TextButton(onClick = onOpenRides) { Text("Rides", color = MutedColor, fontSize = 16.sp) } }
-    val settingsButton = @Composable { TextButton(onClick = onOpenSettings) { Text("Settings", color = MutedColor, fontSize = 16.sp) } }
-    if (inline) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            startButton(Modifier.weight(1f))
-            ridesButton()
-            settingsButton()
-        }
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        startButton(Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            ridesButton()
-            settingsButton()
-        }
+private fun RideActions(activity: MainActivity) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        HoldToEndButton(Modifier.weight(1f)) { activity.stopRide() }
+        RoundIconButton(Icons.Filled.Place, "Open Google Maps", activity::openMaps, diameter = 60.dp)
     }
 }
 
 @Composable
-private fun HoldToEndButton(accent: Color, modifier: Modifier, onHold: () -> Unit) {
+private fun HoldToEndButton(modifier: Modifier, onHold: () -> Unit) {
+    val accent = LocalAccent.current
     val currentOnHold by rememberUpdatedState(onHold)
-    val shape = RoundedCornerShape(20.dp)
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
     Box(
         modifier
-            .height(56.dp)
-            .clip(shape)
-            .border(1.dp, accent, shape)
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { currentOnHold() }) },
-        contentAlignment = Alignment.Center,
+            .height(60.dp)
+            .clip(RoundedCornerShape(30.dp))
+            .background(Palette.Graphite)
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    val fill = scope.launch {
+                        progress.animateTo(1f, tween(HOLD_TO_END_MILLIS, easing = LinearEasing))
+                        currentOnHold()
+                        progress.snapTo(0f)
+                    }
+                    tryAwaitRelease()
+                    if (fill.isActive) {
+                        fill.cancel()
+                        scope.launch { progress.animateTo(0f, tween(200)) }
+                    }
+                })
+            },
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Text("Hold to end ride", color = accent, fontSize = 18.sp)
+        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.value).background(accent.brush()))
+        Text(
+            "Hold to end ride",
+            color = Palette.Paper,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+private data class Readiness(val label: String, val ready: Boolean)
+
+@Composable
+private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
+    val nowMillis = rememberNow()
+    val lastRide = remember { RideStore.loadAll(activity).firstOrNull() }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
+    val readiness = remember(refreshKey) {
+        listOf(
+            Readiness("Location", activity.hasLocationPermission()),
+            Readiness("Maps link", NotificationManagerCompat.getEnabledListenerPackages(activity).contains(activity.packageName)),
+            Readiness("Split screen", SplitScreenService.isEnabled),
+        )
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {
+        val landscape = maxWidth > maxHeight * 1.3f
+        if (landscape) {
+            Column(Modifier.fillMaxSize()) {
+                GarageTopBar(onOpenRides, onOpenSettings)
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)) {
+                        ClockBlock(nowMillis)
+                        ReadinessRow(readiness, onOpenSettings)
+                    }
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
+                    ) {
+                        if (lastRide != null) {
+                            LastRideBlock(lastRide, traceHeight = 70.dp)
+                        } else {
+                            Text("Your last ride will show here, with its route, top speed and lean.", color = Palette.Fog, fontSize = 15.sp)
+                        }
+                        StartRideButton(activity)
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                GarageTopBar(onOpenRides, onOpenSettings)
+                Spacer(Modifier.weight(0.6f))
+                ClockBlock(nowMillis)
+                Spacer(Modifier.height(20.dp))
+                ReadinessRow(readiness, onOpenSettings)
+                Spacer(Modifier.weight(1f))
+                if (lastRide != null) {
+                    LastRideBlock(lastRide, traceHeight = 140.dp)
+                } else {
+                    Text(
+                        "Your last ride will show here, with its route, top speed and lean.",
+                        color = Palette.Fog,
+                        fontSize = 15.sp,
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                StartRideButton(activity)
+            }
+        }
     }
 }
 
 @Composable
-private fun CallerBanner(name: String, accent: Color, modifier: Modifier) {
+private fun GarageTopBar(onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("X47 Dash", color = Palette.Paper, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.weight(1f))
+        RoundIconButton(Icons.AutoMirrored.Filled.List, "Rides", onOpenRides)
+        Spacer(Modifier.width(10.dp))
+        RoundIconButton(Icons.Filled.Settings, "Settings", onOpenSettings)
+    }
+}
+
+@Composable
+private fun ClockBlock(nowMillis: Long) {
+    Column {
+        Row {
+            Text(formatTime("h:mm", nowMillis), style = numberStyle(96.sp, FontWeight.Light), modifier = Modifier.alignByBaseline())
+            Text(" " + formatTime("a", nowMillis), color = Palette.Fog, fontSize = 24.sp, modifier = Modifier.alignByBaseline())
+        }
+        Text(formatTime("EEEE d MMMM", nowMillis), color = Palette.Fog, fontSize = 18.sp)
+    }
+}
+
+@Composable
+private fun ReadinessRow(items: List<Readiness>, onFix: () -> Unit) {
+    val accent = LocalAccent.current
+    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        items.forEach { item ->
+            Row(
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !item.ready, onClick = onFix).padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (item.ready) accent.end else Palette.Signal))
+                Spacer(Modifier.width(8.dp))
+                Text(item.label, color = if (item.ready) Palette.Fog else Palette.Paper, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LastRideBlock(ride: RideRecord, traceHeight: Dp) {
     Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Palette.Graphite)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Last ride", color = Palette.Paper, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            Text(formatTime("EEE d MMM, h:mm a", ride.startedAtMillis), color = Palette.Fog, fontSize = 13.sp)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f), valueSize = 22.sp)
+            Stat("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h", Modifier.weight(1.2f), valueSize = 22.sp)
+            Stat("Max lean", "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 22.sp)
+        }
+        RouteTrace(ride.route, Modifier.fillMaxWidth().height(traceHeight))
+    }
+}
+
+@Composable
+private fun StartRideButton(activity: MainActivity) {
+    val accent = LocalAccent.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(RoundedCornerShape(34.dp))
+            .background(accent.brush())
+            .clickable { activity.startRide(byCharger = false) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("Start ride", color = Palette.Void, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun CallerBanner(name: String, modifier: Modifier) {
+    Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(accent)
-            .padding(20.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(Palette.Paper)
+            .padding(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Incoming call", color = Color.Black, fontSize = 14.sp)
-        Text(name, color = Color.Black, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(48.dp).clip(CircleShape).background(Palette.Void), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Call, contentDescription = null, tint = Palette.Paper, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(16.dp))
+        Column {
+            Text("Incoming call", color = Palette.Void.copy(alpha = 0.6f), fontSize = 13.sp)
+            Text(name, color = Palette.Void, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -437,12 +629,9 @@ fun leanText(leanDegrees: Float): String {
     }
 }
 
-fun secondsText(seconds: Float?) = seconds?.let { value -> "%.1f s".format(value) } ?: EMPTY_VALUE
-
-fun distanceText(meters: Double) = "%.1f km".format(meters / 1000)
+fun secondsText(seconds: Float?) = seconds?.let { value -> "%.1f".format(value) } ?: EMPTY_VALUE
 
 private fun rideTimeText(ride: RideState, nowMillis: Long): String {
-    if (!ride.isRiding) return "0:00"
     val totalSeconds = ((nowMillis - ride.startedAtMillis) / 1000).coerceAtLeast(0)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60

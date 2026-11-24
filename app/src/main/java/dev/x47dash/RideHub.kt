@@ -9,6 +9,8 @@ data class NextTurn(val distance: String, val instruction: String, val eta: Stri
 
 data class NowPlaying(val title: String, val artist: String, val isPlaying: Boolean)
 
+data class LaunchResult(val label: String, val seconds: Float, val bestSeconds: Float, val atMillis: Long)
+
 data class RideState(
     val isRiding: Boolean = false,
     val startedAtMillis: Long = 0L,
@@ -27,6 +29,7 @@ data class RideState(
     val lastZeroTo100: Float? = null,
     val bestZeroTo60: Float? = null,
     val bestZeroTo100: Float? = null,
+    val lastLaunch: LaunchResult? = null,
 )
 
 object RideHub {
