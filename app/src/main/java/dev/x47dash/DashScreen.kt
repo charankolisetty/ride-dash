@@ -328,7 +328,8 @@ private fun TurnPanel(nextTurn: NextTurn?, onOpenMaps: () -> Unit) {
                 color = Palette.Fog,
                 fontSize = 13.sp,
                 textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(max = 96.dp).padding(start = 8.dp),
+                maxLines = 2,
+                modifier = Modifier.widthIn(max = 150.dp).padding(start = 8.dp),
             )
         }
     }
@@ -469,7 +470,7 @@ private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSe
         listOf(
             Readiness("Location", activity.hasLocationPermission()),
             Readiness("Maps link", NotificationManagerCompat.getEnabledListenerPackages(activity).contains(activity.packageName)),
-            Readiness("Split screen", SplitScreenService.isEnabled),
+            Readiness("Battery", activity.isBatteryUnrestricted()),
         )
     }
 

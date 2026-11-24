@@ -138,12 +138,6 @@ fun SettingsScreen(
 
         SectionTitle("Setup")
         checks.forEach { check -> SetupRow(check) }
-        Text(
-            "On Xiaomi phones, also turn on Autostart and set Battery saver to No restrictions for X47 Dash. " +
-                "Otherwise the phone may stop it in the background.",
-            color = Palette.Fog,
-            fontSize = 14.sp,
-        )
     }
 }
 
@@ -199,10 +193,26 @@ private fun setupChecks(activity: MainActivity): List<SetupCheck> = listOf(
         action = { activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
     ),
     SetupCheck(
-        title = "Split screen",
-        detail = "Puts the dashboard and Google Maps side by side. Turn on X47 Dash split screen in Accessibility.",
-        isDone = SplitScreenService.isEnabled,
-        action = { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        title = "Battery",
+        detail = "No battery restrictions, so Android does not stop the dashboard during a ride.",
+        isDone = activity.isBatteryUnrestricted(),
+        action = { activity.requestBatteryUnrestricted() },
+    ),
+    SetupCheck(
+        title = "Xiaomi autostart",
+        detail = "Turn on Autostart for X47 Dash so it is ready for the charger after the phone restarts.",
+        isDone = null,
+        action = { activity.openMiuiAutostart() },
+    ),
+    SetupCheck(
+        title = "Maps floating window",
+        detail = "Allow Picture in picture for Google Maps. While navigating, Maps then floats over the dashboard.",
+        isDone = null,
+        action = {
+            activity.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${NavListener.MAPS_PACKAGE}"))
+            )
+        },
     ),
     SetupCheck(
         title = "Display over other apps",

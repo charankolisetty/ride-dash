@@ -1,16 +1,21 @@
 package dev.x47dash
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -19,7 +24,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_AUTO_RIDE = "auto_ride"
-        private const val SPLIT_SCREEN_SETTLE_MILLIS = 800L
     }
 
     private var pendingRideByCharger: Boolean? = null
@@ -39,6 +43,7 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         applyOrientation()
+        reconnectMapsLink()
         if (Prefs.autoStart(this)) RideService.send(this, RideService.ACTION_STANDBY)
         setContent { DashApp(this) }
         if (!handleAutoRide(intent) && !hasLocationPermission()) requestLocation()
@@ -80,20 +85,36 @@ class MainActivity : ComponentActivity() {
                 .setAction(RideService.ACTION_START_RIDE)
                 .putExtra(RideService.EXTRA_BY_CHARGER, byCharger)
         )
-        if (isInMultiWindowMode || SplitScreenService.isEnabled) openMaps()
+        reconnectMapsLink()
+    }
+
+    // MIUI does not rebind a notification listener after the app is killed, so ask for it each time.
+    private fun reconnectMapsLink() {
+        if (NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)) {
+            NotificationListenerService.requestRebind(ComponentName(this, NavListener::class.java))
+        }
     }
 
     fun stopRide() = RideService.send(this, RideService.ACTION_STOP_RIDE)
 
+    // While navigating, Google Maps shrinks into its own floating window when the dashboard comes back to the front.
     fun openMaps() {
         val maps = packageManager.getLaunchIntentForPackage(NavListener.MAPS_PACKAGE) ?: return
-        maps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-        when {
-            isInMultiWindowMode -> startActivity(maps)
-            SplitScreenService.enterSplitScreen() ->
-                window.decorView.postDelayed({ startActivity(maps) }, SPLIT_SCREEN_SETTLE_MILLIS)
-            else -> startActivity(maps)
-        }
+        startActivity(maps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun isBatteryUnrestricted() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    @SuppressLint("BatteryLife")
+    fun requestBatteryUnrestricted() {
+        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+    }
+
+    fun openMiuiAutostart() {
+        val autostart = Intent().setComponent(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+        )
+        runCatching { startActivity(autostart) }.onFailure { openMiuiPermissions() }
     }
 
     fun openMiuiPermissions() {
