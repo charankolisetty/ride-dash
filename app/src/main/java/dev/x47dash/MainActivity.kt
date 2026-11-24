@@ -2,6 +2,7 @@ package dev.x47dash
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        applyOrientation()
         if (Prefs.autoStart(this)) RideService.send(this, RideService.ACTION_STANDBY)
         setContent { DashApp(this) }
         if (!handleAutoRide(intent) && !hasLocationPermission()) requestLocation()
@@ -52,6 +54,14 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(EXTRA_AUTO_RIDE)
         startRide(byCharger = true)
         return true
+    }
+
+    fun applyOrientation() {
+        requestedOrientation = when (Prefs.orientation(this)) {
+            ScreenOrientation.Auto -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ScreenOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            ScreenOrientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
     }
 
     fun hasLocationPermission() =

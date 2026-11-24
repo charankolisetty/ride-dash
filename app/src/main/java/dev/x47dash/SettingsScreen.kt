@@ -56,6 +56,7 @@ fun SettingsScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
     var autoStart by remember { mutableStateOf(Prefs.autoStart(activity)) }
+    var orientation by remember { mutableStateOf(Prefs.orientation(activity)) }
     val checks = remember(refreshKey) { setupChecks(activity) }
 
     Column(
@@ -80,6 +81,32 @@ fun SettingsScreen(
                 }
             }
         }
+
+        SectionTitle("Screen")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ScreenOrientation.entries.forEach { option ->
+                val selected = option == orientation
+                Text(
+                    option.label,
+                    color = if (selected) Color.Black else Color.White,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (selected) accent else PanelColor)
+                        .clickable {
+                            orientation = option
+                            Prefs.setOrientation(activity, option)
+                            activity.applyOrientation()
+                        }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+            }
+        }
+        Text(
+            "Landscape turns the dashboard sideways even when auto rotate is off.",
+            color = MutedColor,
+            fontSize = 14.sp,
+        )
 
         SectionTitle("Ride start")
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,24 +72,47 @@ fun DashScreen(activity: MainActivity, accent: Color, onOpenRides: () -> Unit, o
     val nowMillis = rememberNow()
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        val compact = maxHeight < 520.dp
-        val speedFontSize = with(LocalDensity.current) { (maxHeight * if (compact) 0.22f else 0.15f).toSp() }
-        Column(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            NextTurnCard(nextTurn, accent, compact, onOpenMaps = activity::openMaps)
-            SpeedReadout(ride, accent, speedFontSize)
-            if (compact) {
-                CompactStats(ride, nowMillis, activity)
-            } else {
-                LeanGauge(ride, accent)
-                LaunchPanel(ride, accent)
-                StatsGrid(ride, nowMillis, activity, accent)
+        val landscape = maxWidth > maxHeight * 1.3f && maxHeight < 520.dp
+        val compact = !landscape && maxHeight < 520.dp
+        val speedFontSize = with(LocalDensity.current) {
+            (maxHeight * when { landscape -> 0.30f; compact -> 0.22f; else -> 0.15f }).toSp()
+        }
+        if (landscape) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    SpeedReadout(ride, accent, speedFontSize)
+                    LeanGauge(ride, accent)
+                }
+                Column(Modifier.weight(1.2f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    NextTurnCard(nextTurn, accent, compact = true, onOpenMaps = activity::openMaps)
+                    LaunchPanel(ride, accent)
+                    WideStats(ride, nowMillis, activity, accent)
+                    MusicBar(nowPlaying, accent)
+                    RideControls(ride.isRiding, accent, activity, onOpenRides, onOpenSettings, inline = true)
+                }
             }
-            MusicBar(nowPlaying, accent)
-            RideControls(ride.isRiding, accent, activity, onOpenRides, onOpenSettings)
+        } else {
+            Column(
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                NextTurnCard(nextTurn, accent, compact, onOpenMaps = activity::openMaps)
+                SpeedReadout(ride, accent, speedFontSize)
+                if (compact) {
+                    CompactStats(ride, nowMillis, activity)
+                } else {
+                    LeanGauge(ride, accent)
+                    LaunchPanel(ride, accent)
+                    StatsGrid(ride, nowMillis, activity, accent)
+                }
+                MusicBar(nowPlaying, accent)
+                RideControls(ride.isRiding, accent, activity, onOpenRides, onOpenSettings, inline = false)
+            }
         }
         callerName?.let { name -> CallerBanner(name, accent, Modifier.align(Alignment.TopCenter)) }
     }
@@ -217,6 +241,18 @@ private fun StatsGrid(ride: RideState, nowMillis: Long, context: Context, accent
 }
 
 @Composable
+private fun WideStats(ride: RideState, nowMillis: Long, context: Context, accent: Color) {
+    val battery = rememberBattery(nowMillis, context)
+    Row(Modifier.fillMaxWidth()) {
+        Metric("Distance", distanceText(ride.distanceMeters), null, accent, Modifier.weight(1f))
+        Metric("Ride time", rideTimeText(ride, nowMillis), null, accent, Modifier.weight(1f))
+        Metric("Heading", headingText(ride.headingDegrees), null, accent, Modifier.weight(1f))
+        Metric("Phone", "$battery%", null, accent, Modifier.weight(1f))
+        Metric("Time", clockText(nowMillis), null, accent, Modifier.weight(1.2f))
+    }
+}
+
+@Composable
 private fun CompactStats(ride: RideState, nowMillis: Long, context: Context) {
     val battery = rememberBattery(nowMillis, context)
     Row(Modifier.fillMaxWidth()) {
@@ -322,6 +358,7 @@ private fun RideControls(
     activity: MainActivity,
     onOpenRides: () -> Unit,
     onOpenSettings: () -> Unit,
+    inline: Boolean,
 ) {
     if (isRiding) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -332,18 +369,31 @@ private fun RideControls(
         }
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val startButton = @Composable { modifier: Modifier ->
         Button(
             onClick = { activity.startRide(byCharger = false) },
-            modifier = Modifier.fillMaxWidth().height(64.dp),
+            modifier = modifier.height(if (inline) 56.dp else 64.dp),
             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
             shape = RoundedCornerShape(20.dp),
         ) {
             Text("Start ride", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
+    }
+    val ridesButton = @Composable { TextButton(onClick = onOpenRides) { Text("Rides", color = MutedColor, fontSize = 16.sp) } }
+    val settingsButton = @Composable { TextButton(onClick = onOpenSettings) { Text("Settings", color = MutedColor, fontSize = 16.sp) } }
+    if (inline) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            startButton(Modifier.weight(1f))
+            ridesButton()
+            settingsButton()
+        }
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        startButton(Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = onOpenRides) { Text("Rides", color = MutedColor, fontSize = 16.sp) }
-            TextButton(onClick = onOpenSettings) { Text("Settings", color = MutedColor, fontSize = 16.sp) }
+            ridesButton()
+            settingsButton()
         }
     }
 }

@@ -49,4 +49,12 @@ object Prefs {
     fun autoStart(context: Context) = store(context).getBoolean("auto_start", true)
 
     fun setAutoStart(context: Context, enabled: Boolean) = store(context).edit().putBoolean("auto_start", enabled).apply()
+
+    fun orientation(context: Context) =
+        ScreenOrientation.entries.getOrElse(store(context).getInt("orientation", 0)) { ScreenOrientation.Auto }
+
+    fun setOrientation(context: Context, orientation: ScreenOrientation) =
+        store(context).edit().putInt("orientation", orientation.ordinal).apply()
 }
+
+enum class ScreenOrientation(val label: String) { Auto("Auto"), Portrait("Portrait"), Landscape("Landscape") }
