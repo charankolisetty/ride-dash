@@ -142,4 +142,4 @@ fun rememberNow(): Long {
     return nowMillis
 }
 
-fun clockText(millis: Long): String = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(millis))
+fun clockText(millis: Long): String = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(millis))

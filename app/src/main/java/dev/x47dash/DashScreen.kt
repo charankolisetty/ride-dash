@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +72,7 @@ fun DashScreen(activity: MainActivity, accent: Color, onOpenRides: () -> Unit, o
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         val compact = maxHeight < 520.dp
-        val speedFontSize = with(LocalDensity.current) { (maxHeight * if (compact) 0.26f else 0.19f).toSp() }
+        val speedFontSize = with(LocalDensity.current) { (maxHeight * if (compact) 0.22f else 0.15f).toSp() }
         Column(
             Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween,
@@ -154,7 +155,10 @@ private fun SpeedReadout(ride: RideState, accent: Color, fontSize: TextUnit) {
             fontSize = fontSize,
             lineHeight = fontSize,
             fontWeight = FontWeight.Black,
-            style = TextStyle(shadow = Shadow(color = accent, blurRadius = 48f)),
+            style = TextStyle(
+                shadow = Shadow(color = accent, blurRadius = 48f),
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
         )
         Text(
             if (waitingForGps) "Waiting for GPS" else "km/h",
@@ -167,7 +171,7 @@ private fun SpeedReadout(ride: RideState, accent: Color, fontSize: TextUnit) {
 @Composable
 private fun LeanGauge(ride: RideState, accent: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.fillMaxWidth(0.75f).aspectRatio(2.2f)) {
+        Canvas(Modifier.fillMaxWidth(0.6f).aspectRatio(2.2f)) {
             val strokeWidth = 12.dp.toPx()
             val diameter = minOf(size.width, size.height * 2f) - strokeWidth
             val topLeft = Offset((size.width - diameter) / 2f, strokeWidth / 2f)
@@ -198,7 +202,7 @@ private fun LaunchPanel(ride: RideState, accent: Color) {
 @Composable
 private fun StatsGrid(ride: RideState, nowMillis: Long, context: Context, accent: Color) {
     val battery = rememberBattery(nowMillis, context)
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth()) {
             Metric("Distance", distanceText(ride.distanceMeters), null, accent, Modifier.weight(1f))
             Metric("Ride time", rideTimeText(ride, nowMillis), null, accent, Modifier.weight(1f))
@@ -231,8 +235,8 @@ private fun rememberBattery(nowMillis: Long, context: Context): Int = remember(n
 @Composable
 private fun Metric(label: String, value: String, detail: String?, accent: Color, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = MutedColor, fontSize = 13.sp, maxLines = 1)
-        Text(value, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = MutedColor, fontSize = 12.sp, maxLines = 1)
+        Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         detail?.let { detailText -> Text(detailText, color = accent, fontSize = 12.sp, maxLines = 1) }
     }
 }
