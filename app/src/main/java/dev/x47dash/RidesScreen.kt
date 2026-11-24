@@ -84,6 +84,18 @@ private fun RideItem(ride: RideRecord, expanded: Boolean, onToggle: () -> Unit) 
                 Stat("0 to 100", secondsText(ride.bestZeroTo100), ride.bestZeroTo100?.let { "s" }, Modifier.weight(2f), valueSize = 20.sp)
             }
             RouteTrace(ride.route, Modifier.fillMaxWidth().height(220.dp))
+            val context = LocalContext.current
+            Text(
+                "Share GPX",
+                color = Palette.Void,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Palette.Paper)
+                    .clickable { GpxExport.share(context, ride) }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            )
         }
     }
 }

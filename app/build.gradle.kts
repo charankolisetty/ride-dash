@@ -16,6 +16,16 @@ android {
         versionName = "1.0"
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Signed with the debug key so it installs over the existing app and keeps saved rides.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -27,6 +37,11 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    lint {
+        // Installed over USB, never through the Play Store, whose target version rule this is.
+        disable += "ExpiredTargetSdkVersion"
     }
 }
 

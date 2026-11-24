@@ -19,6 +19,8 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -45,7 +47,10 @@ class RideService : Service(), LocationListener, SensorEventListener {
         private const val UNPLUG_GRACE_MILLIS = 60_000L
         private const val MIN_LEAN_SPEED_MPS = 8f / 3.6f
         private const val MAX_COUNTED_SPEED_KMH = 15f
-        private const val LAUNCH_STANDSTILL_KMH = 3f
+        private const val MIN_MOVING_KMH = 3f
+        private const val LAUNCH_STANDSTILL_KMH = 5f
+        private const val LAUNCH_ALLOWED_DIP_KMH = 5f
+        private const val SPEED_ALERT_RESET_KMH = 3f
         private const val LAUNCH_TRIGGER_G = 0.15f
         private const val PUBLISH_INTERVAL_NANOS = 100_000_000L
         private const val NOTIFICATION_INTERVAL_MILLIS = 10_000L
@@ -80,6 +85,8 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private var lastPublishNanos = 0L
     private var lastNotificationMillis = 0L
     private var rideStartedByCharger = false
+    private var overSpeedAlerted = false
+    private val toneGenerator by lazy { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }
 
     private var launchArmed = false
     private var launchMoving = false
@@ -128,6 +135,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
 
     override fun onDestroy() {
         stopRide()
+        toneGenerator.release()
         unregisterReceiver(powerReceiver)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -177,21 +185,20 @@ class RideService : Service(), LocationListener, SensorEventListener {
         sensorManager.unregisterListener(this)
         handler.removeCallbacks(stopAfterUnplug)
         if (state.distanceMeters >= MIN_SAVED_RIDE_METERS) {
-            RideStore.save(
-                this,
-                RideRecord(
-                    startedAtMillis = state.startedAtMillis,
-                    durationMillis = System.currentTimeMillis() - state.startedAtMillis,
-                    distanceMeters = state.distanceMeters,
-                    topSpeedKmh = state.topSpeedKmh,
-                    maxLeanLeft = state.maxLeanLeft,
-                    maxLeanRight = state.maxLeanRight,
-                    maxGForce = state.maxGForce,
-                    bestZeroTo60 = state.bestZeroTo60,
-                    bestZeroTo100 = state.bestZeroTo100,
-                    route = route.toList(),
-                )
+            val record = RideRecord(
+                startedAtMillis = state.startedAtMillis,
+                durationMillis = System.currentTimeMillis() - state.startedAtMillis,
+                distanceMeters = state.distanceMeters,
+                topSpeedKmh = state.topSpeedKmh,
+                maxLeanLeft = state.maxLeanLeft,
+                maxLeanRight = state.maxLeanRight,
+                maxGForce = state.maxGForce,
+                bestZeroTo60 = state.bestZeroTo60,
+                bestZeroTo100 = state.bestZeroTo100,
+                route = route.toList(),
             )
+            RideStore.save(this, record)
+            RideHub.finishedRide.value = record
         }
         RideHub.ride.value = RideState()
         rideStartedByCharger = false
@@ -205,13 +212,14 @@ class RideService : Service(), LocationListener, SensorEventListener {
         speedMps = speedKmh / 3.6f
         trackLaunch(speedKmh, location.elapsedRealtimeNanos)
         updateGpsLean(location, speedKmh)
+        checkSpeedAlert(speedKmh)
 
         val state = RideHub.ride.value
         var distance = state.distanceMeters
         if (location.accuracy <= 25f) {
             val previous = previousLocation
-            if (previous != null && speedKmh > LAUNCH_STANDSTILL_KMH) distance += previous.distanceTo(location)
-            if (previous == null || speedKmh > LAUNCH_STANDSTILL_KMH) {
+            if (previous != null && speedKmh > MIN_MOVING_KMH) distance += previous.distanceTo(location)
+            if (previous == null || speedKmh > MIN_MOVING_KMH) {
                 previousLocation = location
                 route.add(location.latitude to location.longitude)
             }
@@ -228,6 +236,20 @@ class RideService : Service(), LocationListener, SensorEventListener {
         if (nowMillis - lastNotificationMillis > NOTIFICATION_INTERVAL_MILLIS) {
             lastNotificationMillis = nowMillis
             updateNotification()
+        }
+    }
+
+    private fun checkSpeedAlert(speedKmh: Float) {
+        val alertKmh = Prefs.speedAlertKmh(this)
+        if (alertKmh <= 0) {
+            overSpeedAlerted = false
+            return
+        }
+        if (!overSpeedAlerted && speedKmh > alertKmh) {
+            overSpeedAlerted = true
+            toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP2, 500)
+        } else if (overSpeedAlerted && speedKmh < alertKmh - SPEED_ALERT_RESET_KMH) {
+            overSpeedAlerted = false
         }
     }
 
@@ -266,7 +288,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
             return
         }
         if (!launchArmed || previousNanos == 0L) return
-        if (speedKmh < previousSpeed - 2f) {
+        if (speedKmh < previousSpeed - LAUNCH_ALLOWED_DIP_KMH) {
             launchArmed = false
             return
         }

@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ fun SettingsScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
     var autoStart by remember { mutableStateOf(Prefs.autoStart(activity)) }
     var orientation by remember { mutableStateOf(Prefs.orientation(activity)) }
+    var speedAlertKmh by remember { mutableIntStateOf(Prefs.speedAlertKmh(activity)) }
     val checks = remember(refreshKey) { setupChecks(activity) }
 
     Column(
@@ -84,27 +86,19 @@ fun SettingsScreen(
         }
 
         SectionTitle("Screen")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ScreenOrientation.entries.forEach { option ->
-                val selected = option == orientation
-                Text(
-                    option.label,
-                    color = if (selected) Palette.Void else Palette.Paper,
-                    fontSize = 16.sp,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(22.dp))
-                        .then(if (selected) Modifier.background(accent.brush()) else Modifier.background(Palette.Graphite))
-                        .clickable {
-                            orientation = option
-                            Prefs.setOrientation(activity, option)
-                            activity.applyOrientation()
-                        }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                )
-            }
+        OptionPills(ScreenOrientation.entries, orientation, { option -> option.label }) { option ->
+            orientation = option
+            Prefs.setOrientation(activity, option)
+            activity.applyOrientation()
         }
         Text("Landscape keeps the dashboard sideways even when auto rotate is off.", color = Palette.Fog, fontSize = 14.sp)
+
+        SectionTitle("Speed alert")
+        OptionPills(SPEED_ALERT_OPTIONS, speedAlertKmh, { kmh -> if (kmh == 0) "Off" else "$kmh" }) { kmh ->
+            speedAlertKmh = kmh
+            Prefs.setSpeedAlertKmh(activity, kmh)
+        }
+        Text("Above this speed, in km/h, the ring turns red and a chime plays once.", color = Palette.Fog, fontSize = 14.sp)
 
         SectionTitle("Ride start")
         Row(
@@ -138,6 +132,34 @@ fun SettingsScreen(
 
         SectionTitle("Setup")
         checks.forEach { check -> SetupRow(check) }
+    }
+}
+
+private val SPEED_ALERT_OPTIONS = listOf(0, 60, 80, 100, 120)
+
+@Composable
+private fun <Option> OptionPills(
+    options: List<Option>,
+    selected: Option,
+    label: (Option) -> String,
+    onSelect: (Option) -> Unit,
+) {
+    val accent = LocalAccent.current
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.forEach { option ->
+            val isSelected = option == selected
+            Text(
+                label(option),
+                color = if (isSelected) Palette.Void else Palette.Paper,
+                fontSize = 16.sp,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .then(if (isSelected) Modifier.background(accent.brush()) else Modifier.background(Palette.Graphite))
+                    .clickable { onSelect(option) }
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+            )
+        }
     }
 }
 

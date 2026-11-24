@@ -82,7 +82,13 @@ fun DashScreen(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: 
     val ride by RideHub.ride.collectAsState()
     val callerName by RideHub.callerName.collectAsState()
     Box(Modifier.fillMaxSize()) {
-        if (ride.isRiding) RideView(activity, ride) else GarageView(activity, onOpenRides, onOpenSettings)
+        val finishedRide by RideHub.finishedRide.collectAsState()
+        val summary = finishedRide
+        when {
+            ride.isRiding -> RideView(activity, ride)
+            summary != null -> RideSummary(activity, summary, onDone = { RideHub.finishedRide.value = null })
+            else -> GarageView(activity, onOpenRides, onOpenSettings)
+        }
         callerName?.let { name ->
             CallerBanner(name, Modifier.align(Alignment.TopCenter).padding(16.dp))
         }
@@ -95,6 +101,8 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     val nowPlaying by RideHub.nowPlaying.collectAsState()
     val nowMillis = rememberNow()
     val launch = ride.lastLaunch?.takeIf { result -> nowMillis - result.atMillis < LAUNCH_FLASH_MILLIS }
+    val speedAlertKmh = remember { Prefs.speedAlertKmh(activity) }
+    val overLimit = speedAlertKmh > 0 && ride.speedKmh > speedAlertKmh
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
         val landscape = maxWidth > maxHeight * 1.3f && maxHeight < 520.dp
@@ -106,7 +114,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                     verticalArrangement = Arrangement.SpaceEvenly,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    SpeedRing(ride, Modifier.fillMaxHeight(0.72f))
+                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.72f))
                     LeanHorizon(ride)
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
@@ -118,7 +126,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
             }
             compact -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    SpeedRing(ride, Modifier.fillMaxHeight(0.95f))
+                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.95f))
                     Spacer(Modifier.width(20.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Stat("Lean", leanText(ride.leanDegrees), valueSize = 30.sp)
@@ -138,7 +146,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 TurnPanel(nextTurn, activity::openMaps)
-                SpeedRing(ride, Modifier.fillMaxWidth(0.84f))
+                SpeedRing(ride, overLimit, Modifier.fillMaxWidth(0.84f))
                 LeanHorizon(ride)
                 if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis)
                 nowPlaying?.let { playing -> MusicPill(playing) }
@@ -149,8 +157,10 @@ private fun RideView(activity: MainActivity, ride: RideState) {
 }
 
 @Composable
-private fun SpeedRing(ride: RideState, modifier: Modifier) {
-    val accent = LocalAccent.current
+private fun SpeedRing(ride: RideState, overLimit: Boolean, modifier: Modifier) {
+    val accent = LocalAccent.current.let { chosen ->
+        if (overLimit) chosen.copy(start = Palette.Signal, end = Palette.Signal) else chosen
+    }
     val speed by animateFloatAsState(ride.speedKmh, tween(900, easing = LinearEasing), label = "speed")
     BoxWithConstraints(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
         val diameter = maxWidth
@@ -192,7 +202,11 @@ private fun SpeedRing(ride: RideState, modifier: Modifier) {
         }
         val speedSize = with(LocalDensity.current) { (diameter * 0.34f).toSp() }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(speed.roundToInt().toString(), style = numberStyle(speedSize))
+            Text(
+                speed.roundToInt().toString(),
+                style = numberStyle(speedSize),
+                color = if (overLimit) Palette.Signal else Palette.Paper,
+            )
             Text(
                 if (ride.hasGpsFix) "km/h" else "Finding GPS",
                 color = if (ride.hasGpsFix) Palette.Fog else accent.end,
@@ -455,6 +469,88 @@ private fun HoldToEndButton(modifier: Modifier, onHold: () -> Unit) {
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+@Composable
+private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> Unit) {
+    val accent = LocalAccent.current
+    val hours = ride.durationMillis / 3_600_000f
+    val averageKmh = if (hours > 0f) (ride.distanceMeters / 1000 / hours).roundToInt() else 0
+    val stats = @Composable { columns: Int ->
+        val items = listOfNotNull(
+            Triple("Distance", "%.1f".format(ride.distanceMeters / 1000), "km"),
+            Triple("Duration", "${ride.durationMillis / 60_000}", "min"),
+            Triple("Average", "$averageKmh", "km/h"),
+            Triple("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h"),
+            Triple("Lean left", "${ride.maxLeanLeft.roundToInt()}°", null),
+            Triple("Lean right", "${ride.maxLeanRight.roundToInt()}°", null),
+            Triple("Max G", "%.2f".format(ride.maxGForce), null),
+            ride.bestZeroTo60?.let { seconds -> Triple("0 to 60", "%.1f".format(seconds), "s") },
+            ride.bestZeroTo100?.let { seconds -> Triple("0 to 100", "%.1f".format(seconds), "s") },
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            items.chunked(columns).forEach { rowItems ->
+                Row(Modifier.fillMaxWidth()) {
+                    rowItems.forEach { (label, value, unit) -> Stat(label, value, unit, Modifier.weight(1f), valueSize = 24.sp) }
+                    repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+    val actions = @Composable {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(60.dp)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Palette.Graphite)
+                    .clickable { GpxExport.share(activity, ride) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Share GPX", color = Palette.Paper, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(60.dp)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(accent.brush())
+                    .clickable(onClick = onDone),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Done", color = Palette.Void, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    val header = @Composable {
+        Column {
+            Text("Ride complete", color = Palette.Paper, fontSize = 28.sp, fontWeight = FontWeight.Medium)
+            Text(formatTime("EEEE d MMMM, h:mm a", ride.startedAtMillis), color = Palette.Fog, fontSize = 15.sp)
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {
+        if (maxWidth > maxHeight * 1.3f) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    header()
+                    RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f))
+                }
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    stats(3)
+                    actions()
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                header()
+                RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f))
+                stats(3)
+                actions()
+            }
+        }
     }
 }
 

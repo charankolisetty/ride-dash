@@ -37,6 +37,7 @@ object RideHub {
     val nextTurn = MutableStateFlow<NextTurn?>(null)
     val nowPlaying = MutableStateFlow<NowPlaying?>(null)
     val callerName = MutableStateFlow<String?>(null)
+    val finishedRide = MutableStateFlow<RideRecord?>(null)
 
     @Volatile
     var mediaController: MediaController? = null
@@ -52,6 +53,10 @@ object Prefs {
     fun autoStart(context: Context) = store(context).getBoolean("auto_start", true)
 
     fun setAutoStart(context: Context, enabled: Boolean) = store(context).edit().putBoolean("auto_start", enabled).apply()
+
+    fun speedAlertKmh(context: Context) = store(context).getInt("speed_alert_kmh", 0)
+
+    fun setSpeedAlertKmh(context: Context, kmh: Int) = store(context).edit().putInt("speed_alert_kmh", kmh).apply()
 
     fun orientation(context: Context) =
         ScreenOrientation.entries.getOrElse(store(context).getInt("orientation", 0)) { ScreenOrientation.Auto }
