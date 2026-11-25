@@ -257,7 +257,7 @@ private fun RideItem(ride: RideRecord, batteryPercent: Float, expanded: Boolean,
             )
         }
         RouteTrace(ride.route, Modifier.fillMaxWidth(), height = 260.dp, interactive = true)
-        RideGraphs(ride.route)
+        RideGraphs(ride)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             ActionPill("Share card", { ShareCard.share(context, ride, accent) }, Modifier.weight(1f), PillStyle.Light)
             ActionPill("Share GPX", { GpxExport.share(context, ride) }, Modifier.weight(1f))

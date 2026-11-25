@@ -74,8 +74,12 @@ object BatteryTracker {
 
     /** Physics estimate of the energy a ride used, in Wh, before calibration. */
     fun modelWh(ride: RideRecord): Double {
-        val timed = ride.route.mapIndexedNotNull { index, point ->
-            point.speedKmh?.let { speed -> (point.secondsFromStart ?: index.toFloat()).toDouble() to speed.toDouble() }
+        val timed = if (ride.samples.size >= 2) {
+            ride.samples.map { sample -> sample.secondsFromStart.toDouble() to sample.speedKmh.toDouble() }
+        } else {
+            ride.route.mapIndexedNotNull { index, point ->
+                point.speedKmh?.let { speed -> (point.secondsFromStart ?: index.toFloat()).toDouble() to speed.toDouble() }
+            }
         }
         if (timed.size < 2) return ride.distanceMeters / 1000 * FALLBACK_WH_PER_KM
         // GPS speed jitters, and every tiny rise would otherwise count as an acceleration.

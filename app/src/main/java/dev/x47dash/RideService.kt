@@ -48,10 +48,10 @@ class RideService : Service(), LocationListener, SensorEventListener {
         private const val MIN_LEAN_SPEED_MPS = 8f / 3.6f
         private const val MAX_COUNTED_SPEED_KMH = 15f
         private const val MIN_MOVING_KMH = 3f
-        private const val LAUNCH_STANDSTILL_KMH = 5f
-        private const val LAUNCH_ALLOWED_DIP_KMH = 5f
         private const val SPEED_ALERT_RESET_KMH = 3f
-        private const val LAUNCH_TRIGGER_G = 0.15f
+        private const val STILL_HOLD_NANOS = 2_000_000_000L
+        private const val MOTION_ACCELERATION = 0.6f
+        private const val MOTION_ROTATION_RAD = 0.25f
         private const val PUBLISH_INTERVAL_NANOS = 100_000_000L
         private const val NOTIFICATION_INTERVAL_MILLIS = 10_000L
         private const val MAX_PLAUSIBLE_LEAN = 55f
@@ -89,12 +89,10 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private var overSpeedAlerted = false
     private val toneGenerator by lazy { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }
 
-    private var launchArmed = false
-    private var launchMoving = false
-    private var launchReached60 = false
-    private var launchStartNanos = 0L
-    private var previousFixSpeedKmh = 0f
-    private var previousFixNanos = 0L
+    private var speedGate = SpeedGate()
+    private val launchDetector = LaunchDetector()
+    private val samples = mutableListOf<SpeedSample>()
+    private var lastMotionNanos = 0L
     private var lastMovingCheckNanos = 0L
 
     private val stopAfterUnplug = Runnable { stopRide() }
@@ -167,9 +165,10 @@ class RideService : Service(), LocationListener, SensorEventListener {
         handlingUntilNanos = 0L
         previousBearing = null
         gpsLeanDegrees = null
-        launchArmed = false
-        launchMoving = false
-        previousFixNanos = 0L
+        speedGate = SpeedGate()
+        launchDetector.reset()
+        samples.clear()
+        lastMotionNanos = SystemClock.elapsedRealtimeNanos()
         lastMovingCheckNanos = 0L
         RideHub.ride.value = RideState(isRiding = true, startedAtMillis = System.currentTimeMillis())
         locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, this, Looper.getMainLooper())
@@ -200,6 +199,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
                 bestZeroTo100 = state.bestZeroTo100,
                 route = route.toList(),
                 movingMillis = state.movingMillis,
+                samples = samples.toList(),
             )
             RideStore.save(this, record)
             RideHub.finishedRide.value = record
@@ -212,14 +212,17 @@ class RideService : Service(), LocationListener, SensorEventListener {
 
     override fun onLocationChanged(location: Location) {
         if (!RideHub.ride.value.isRiding) return
-        val speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+        val rawKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+        val accuracyKmh = if (location.hasSpeedAccuracy()) location.speedAccuracyMetersPerSecond * 3.6f else null
+        val speedKmh = speedGate.filter(rawKmh, accuracyKmh, isStationary())
         speedMps = speedKmh / 3.6f
-        trackLaunch(speedKmh, location.elapsedRealtimeNanos)
+        val fixNanos = location.elapsedRealtimeNanos
+        launchDetector.onFix(fixNanos, speedKmh).forEach { (target, seconds) -> recordLaunch(target, seconds) }
         updateGpsLean(location, speedKmh)
         checkSpeedAlert(speedKmh)
 
         val state = RideHub.ride.value
-        val fixNanos = location.elapsedRealtimeNanos
+        samples.add(SpeedSample((System.currentTimeMillis() - state.startedAtMillis) / 1000f, speedKmh, state.leanDegrees))
         val sinceLastFixMillis = if (lastMovingCheckNanos == 0L) 0L else (fixNanos - lastMovingCheckNanos) / 1_000_000
         lastMovingCheckNanos = fixNanos
         val movingMillis = state.movingMillis +
@@ -291,66 +294,44 @@ class RideService : Service(), LocationListener, SensorEventListener {
         previousBearingNanos = fixNanos
     }
 
-    // ponytail: GPS speed arrives once a second, so the 0 to 60 finish is interpolated between fixes; the start comes from the accelerometer.
-    private fun trackLaunch(speedKmh: Float, fixNanos: Long) {
-        val previousSpeed = previousFixSpeedKmh
-        val previousNanos = previousFixNanos
-        previousFixSpeedKmh = speedKmh
-        previousFixNanos = fixNanos
-
-        if (speedKmh < LAUNCH_STANDSTILL_KMH) {
-            launchArmed = true
-            launchMoving = false
-            launchReached60 = false
-            launchStartNanos = fixNanos
-            return
-        }
-        if (!launchArmed || previousNanos == 0L) return
-        if (speedKmh < previousSpeed - LAUNCH_ALLOWED_DIP_KMH) {
-            launchArmed = false
-            return
-        }
-
-        fun crossingSeconds(targetKmh: Float): Float {
-            val fraction = if (speedKmh > previousSpeed) ((targetKmh - previousSpeed) / (speedKmh - previousSpeed)).coerceIn(0f, 1f) else 1f
-            val crossingNanos = previousNanos + ((fixNanos - previousNanos) * fraction).toLong()
-            return (crossingNanos - launchStartNanos) / 1_000_000_000f
-        }
-
-        if (!launchReached60 && speedKmh >= 60f) {
-            launchReached60 = true
-            val seconds = crossingSeconds(60f)
-            val state = RideHub.ride.value
+    private fun recordLaunch(targetKmh: Int, seconds: Float) {
+        val state = RideHub.ride.value
+        RideHub.ride.value = if (targetKmh == 60) {
             val best = minOf(seconds, state.bestZeroTo60 ?: seconds)
-            RideHub.ride.value = state.copy(
-                lastZeroTo60 = seconds,
-                bestZeroTo60 = best,
-                lastLaunch = LaunchResult("0 to 60 km/h", seconds, best, System.currentTimeMillis()),
-            )
-        }
-        if (speedKmh >= 100f) {
-            launchArmed = false
-            val seconds = crossingSeconds(100f)
-            val state = RideHub.ride.value
+            state.copy(lastZeroTo60 = seconds, bestZeroTo60 = best, lastLaunch = LaunchResult("0 to 60 km/h", seconds, best, System.currentTimeMillis()))
+        } else {
             val best = minOf(seconds, state.bestZeroTo100 ?: seconds)
-            RideHub.ride.value = state.copy(
-                lastZeroTo100 = seconds,
-                bestZeroTo100 = best,
-                lastLaunch = LaunchResult("0 to 100 km/h", seconds, best, System.currentTimeMillis()),
-            )
+            state.copy(lastZeroTo100 = seconds, bestZeroTo100 = best, lastLaunch = LaunchResult("0 to 100 km/h", seconds, best, System.currentTimeMillis()))
         }
     }
 
+    private fun isStationary() = SystemClock.elapsedRealtimeNanos() - lastMotionNanos > STILL_HOLD_NANOS
+
+    // Any shake or turn counts as motion; the first one after two still seconds marks when a pull away began.
+    private fun noteMotion() {
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (now - lastMotionNanos > STILL_HOLD_NANOS) launchDetector.onMovementStart(now)
+        lastMotionNanos = now
+    }
+
     override fun onSensorChanged(event: SensorEvent) {
+        // Sensor event timestamps use a different clock from GPS fixes on some phones, so everything uses elapsedRealtime.
+        val now = SystemClock.elapsedRealtimeNanos()
         when (event.sensor.type) {
             Sensor.TYPE_GRAVITY -> {
                 event.values.copyInto(gravityVector, 0, 0, 3)
                 hasGravity = true
             }
-            Sensor.TYPE_GYROSCOPE -> if (hasGravity) updateLean(event.values, event.timestamp)
-            Sensor.TYPE_LINEAR_ACCELERATION -> if (hasGravity) updateGForce(event.values, event.timestamp)
+            Sensor.TYPE_GYROSCOPE -> {
+                if (sqrt(dot(event.values, event.values)) > MOTION_ROTATION_RAD) noteMotion()
+                if (hasGravity) updateLean(event.values, now)
+            }
+            Sensor.TYPE_LINEAR_ACCELERATION -> {
+                if (sqrt(dot(event.values, event.values)) > MOTION_ACCELERATION) noteMotion()
+                if (hasGravity) updateGForce(event.values)
+            }
         }
-        publishSensors(event.timestamp)
+        publishSensors(now)
     }
 
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
@@ -377,14 +358,10 @@ class RideService : Service(), LocationListener, SensorEventListener {
         smoothedLean += (target - smoothedLean) * 0.06f
     }
 
-    private fun updateGForce(acceleration: FloatArray, timestampNanos: Long) {
+    private fun updateGForce(acceleration: FloatArray) {
         val vertical = dot(acceleration, upUnitVector())
         val horizontalG = sqrt(max(0f, dot(acceleration, acceleration) - vertical * vertical)) / GRAVITY
         smoothedGForce += (horizontalG - smoothedGForce) * 0.05f
-        if (launchArmed && !launchMoving && horizontalG > LAUNCH_TRIGGER_G) {
-            launchMoving = true
-            launchStartNanos = timestampNanos
-        }
     }
 
     private fun publishSensors(nowNanos: Long) {

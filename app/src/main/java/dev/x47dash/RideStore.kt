@@ -13,6 +13,9 @@ data class RoutePoint(
     val secondsFromStart: Float? = null,
 )
 
+/** One GPS fix on the ride timeline, stops included, with the speed the rider saw. */
+data class SpeedSample(val secondsFromStart: Float, val speedKmh: Float, val leanDegrees: Float)
+
 data class RideRecord(
     val startedAtMillis: Long,
     val durationMillis: Long,
@@ -25,6 +28,7 @@ data class RideRecord(
     val bestZeroTo100: Float?,
     val route: List<RoutePoint>,
     val movingMillis: Long? = null,
+    val samples: List<SpeedSample> = emptyList(),
 ) {
     val stillMillis get() = movingMillis?.let { moving -> (durationMillis - moving).coerceAtLeast(0) }
 }
@@ -57,6 +61,11 @@ object RideStore {
             .put("bestZeroTo60", record.bestZeroTo60?.toDouble() ?: JSONObject.NULL)
             .put("bestZeroTo100", record.bestZeroTo100?.toDouble() ?: JSONObject.NULL)
             .put("route", route)
+        val samples = JSONArray()
+        record.samples.forEach { sample ->
+            samples.put(JSONArray().put(sample.secondsFromStart.toDouble()).put(sample.speedKmh.toDouble()).put(sample.leanDegrees.toDouble()))
+        }
+        json.put("samples", samples)
         File(folder(context), "${record.startedAtMillis}.json").writeText(json.toString())
     }
 
@@ -89,6 +98,12 @@ object RideStore {
             bestZeroTo100 = optionalFloat("bestZeroTo100"),
             route = route,
             movingMillis = if (json.has("movingMillis") && !json.isNull("movingMillis")) json.getLong("movingMillis") else null,
+            samples = json.optJSONArray("samples")?.let { array ->
+                (0 until array.length()).map { index ->
+                    val sample = array.getJSONArray(index)
+                    SpeedSample(sample.getDouble(0).toFloat(), sample.getDouble(1).toFloat(), sample.getDouble(2).toFloat())
+                }
+            }.orEmpty(),
         )
     }
 }

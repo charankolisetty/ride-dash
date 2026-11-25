@@ -63,7 +63,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,6 +78,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -132,8 +136,8 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                     verticalArrangement = Arrangement.SpaceEvenly,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.72f))
-                    LeanHorizon(ride)
+                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.62f))
+                    LeanGauge(ride)
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     TurnPanel(nextTurn, activity::openMaps)
@@ -147,7 +151,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                     SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.95f))
                     Spacer(Modifier.width(20.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Stat("Lean", leanText(ride.leanDegrees), valueSize = 30.sp)
+                        Stat("Lean", leanWords(ride.leanDegrees), valueSize = 30.sp)
                         if (launch != null) {
                             Stat(launch.label, "%.1f".format(launch.seconds), "s", valueColor = LocalAccent.current.end)
                         } else {
@@ -164,8 +168,8 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 TurnPanel(nextTurn, activity::openMaps)
-                SpeedRing(ride, overLimit, Modifier.fillMaxWidth(0.84f))
-                LeanHorizon(ride)
+                SpeedRing(ride, overLimit, Modifier.fillMaxWidth(0.78f))
+                LeanGauge(ride)
                 if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis, liveBattery)
                 nowPlaying?.let { playing -> MusicPill(playing) }
                 RideActions(activity)
@@ -234,41 +238,58 @@ private fun SpeedRing(ride: RideState, overLimit: Boolean, modifier: Modifier) {
     }
 }
 
-@Composable
-private fun LeanHorizon(ride: RideState) {
-    val accent = LocalAccent.current
-    val lean by animateFloatAsState(ride.leanDegrees, tween(120), label = "lean")
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        LeanSide("Left", lean.coerceAtLeast(0f), ride.maxLeanLeft, lean >= 1f, Alignment.Start)
-        Canvas(Modifier.weight(1f).height(44.dp)) {
-            val half = size.width * 0.44f
-            drawLine(
-                Palette.GraphiteLine,
-                Offset(center.x - half, center.y),
-                Offset(center.x + half, center.y),
-                strokeWidth = 2.dp.toPx(),
-            )
-            rotate(-lean) {
-                drawLine(
-                    Brush.horizontalGradient(listOf(accent.start, accent.end), center.x - half, center.x + half),
-                    Offset(center.x - half, center.y),
-                    Offset(center.x + half, center.y),
-                    strokeWidth = 5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-            }
-            drawCircle(Palette.Paper, 4.dp.toPx(), center)
-        }
-        LeanSide("Right", (-lean).coerceAtLeast(0f), ride.maxLeanRight, lean <= -1f, Alignment.End)
-    }
-}
+private const val GAUGE_LEAN_LIMIT = 60f
 
+/**
+ * Lean shown the way the bike looks from behind: the needle is the bike, upright at the top, tilting toward the side
+ * it leans. Ticks mark 15, 30 and 45 degrees each way, and small dots mark this ride's furthest lean on each side.
+ */
 @Composable
-private fun LeanSide(label: String, degrees: Float, maxDegrees: Float, active: Boolean, alignment: Alignment.Horizontal) {
-    Column(Modifier.width(72.dp), horizontalAlignment = alignment) {
-        Text(label, color = Palette.Fog, fontSize = 12.sp)
-        Text("${degrees.roundToInt()}°", style = numberStyle(30.sp), color = if (active) Palette.Paper else Palette.Fog)
-        Text("max ${maxDegrees.roundToInt()}°", color = Palette.Fog, fontSize = 12.sp)
+private fun LeanGauge(ride: RideState, modifier: Modifier = Modifier) {
+    val accent = LocalAccent.current
+    val textMeasurer = rememberTextMeasurer()
+    val lean by animateFloatAsState(ride.leanDegrees, tween(150), label = "lean")
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.fillMaxWidth(0.82f).aspectRatio(2.5f)) {
+            val labelRoom = 20.dp.toPx()
+            val pivot = Offset(size.width / 2, size.height - 6.dp.toPx())
+            val radius = minOf(size.width / 2, size.height) - labelRoom
+            val arcTopLeft = Offset(pivot.x - radius, pivot.y - radius)
+            val arcSize = Size(radius * 2, radius * 2)
+            val stroke = 8.dp.toPx()
+            fun pointAt(degrees: Float, distance: Float): Offset {
+                val radians = Math.toRadians((270f - degrees).toDouble())
+                return pivot + Offset(cos(radians).toFloat(), sin(radians).toFloat()) * distance
+            }
+
+            drawArc(Palette.GraphiteLine, 270f - GAUGE_LEAN_LIMIT, GAUGE_LEAN_LIMIT * 2, false, arcTopLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            val shown = lean.coerceIn(-GAUGE_LEAN_LIMIT, GAUGE_LEAN_LIMIT)
+            if (abs(shown) >= 1f) {
+                drawArc(if (shown > 0) accent.start else accent.end, 270f, -shown, false, arcTopLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            }
+            val labelStyle = TextStyle(color = Palette.Fog, fontSize = 11.sp)
+            listOf(-45, -30, -15, 15, 30, 45).forEach { mark ->
+                drawLine(Palette.Fog.copy(alpha = 0.5f), pointAt(mark.toFloat(), radius - stroke), pointAt(mark.toFloat(), radius + stroke * 0.6f), strokeWidth = 1.5.dp.toPx())
+                val layout = textMeasurer.measure("${abs(mark)}", labelStyle)
+                val spot = pointAt(mark.toFloat(), radius + labelRoom * 0.75f)
+                drawText(layout, topLeft = Offset(spot.x - layout.size.width / 2f, spot.y - layout.size.height / 2f))
+            }
+            listOf(GAUGE_LEAN_LIMIT + 8f to "L", -(GAUGE_LEAN_LIMIT + 8f) to "R").forEach { (degrees, letter) ->
+                val layout = textMeasurer.measure(letter, TextStyle(color = Palette.Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+                val spot = pointAt(degrees, radius)
+                drawText(layout, topLeft = Offset(spot.x - layout.size.width / 2f, spot.y - layout.size.height / 2f))
+            }
+            if (ride.maxLeanLeft >= 1f) drawCircle(Palette.Paper.copy(alpha = 0.6f), 3.dp.toPx(), pointAt(ride.maxLeanLeft.coerceAtMost(GAUGE_LEAN_LIMIT), radius))
+            if (ride.maxLeanRight >= 1f) drawCircle(Palette.Paper.copy(alpha = 0.6f), 3.dp.toPx(), pointAt(-ride.maxLeanRight.coerceAtMost(GAUGE_LEAN_LIMIT), radius))
+            drawLine(Palette.Paper, pivot, pointAt(shown, radius - stroke * 1.4f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(Palette.Paper, 6.dp.toPx(), pivot)
+        }
+        Text(leanWords(lean), style = numberStyle(28.sp), color = Palette.Paper)
+        Text(
+            "Furthest this ride: ${ride.maxLeanLeft.roundToInt()}° left, ${ride.maxLeanRight.roundToInt()}° right",
+            color = Palette.Fog,
+            fontSize = 13.sp,
+        )
     }
 }
 
@@ -550,7 +571,7 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
                 ) {
                     TimeRow(ride)
                     stats(3)
-                    RideGraphs(ride.route)
+                    RideGraphs(ride)
                     actions()
                 }
             }
@@ -563,7 +584,7 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
                 RouteTrace(ride.route, Modifier.fillMaxWidth(), height = 280.dp, interactive = true)
                 TimeRow(ride)
                 stats(3)
-                RideGraphs(ride.route)
+                RideGraphs(ride)
                 actions()
             }
         }
@@ -825,15 +846,6 @@ private fun CallerBanner(name: String, modifier: Modifier) {
             Text("Incoming call", color = Palette.Void.copy(alpha = 0.6f), fontSize = 13.sp)
             Text(name, color = Palette.Void, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-    }
-}
-
-fun leanText(leanDegrees: Float): String {
-    val rounded = leanDegrees.roundToInt()
-    return when {
-        rounded > 0 -> "L $rounded°"
-        rounded < 0 -> "R ${-rounded}°"
-        else -> "0°"
     }
 }
 

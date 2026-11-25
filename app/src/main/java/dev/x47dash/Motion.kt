@@ -1,0 +1,96 @@
+package dev.x47dash
+
+/**
+ * Turns raw GPS speed into the speed the rider sees. Standing still, GPS speed drifts between about 0 and 6 km/h,
+ * so the bike only counts as moving once it clearly is, and drops back to 0 when the motion sensors say it stopped.
+ */
+class SpeedGate {
+    companion object {
+        const val START_KMH = 5f
+        const val STOP_KMH = 2.5f
+        // Sensors can miss very smooth slow rolling, so they only force 0 below this.
+        const val STILL_OVERRIDE_KMH = 12f
+    }
+
+    private var moving = false
+
+    fun filter(rawKmh: Float, accuracyKmh: Float?, stationary: Boolean): Float {
+        moving = when {
+            stationary && rawKmh < STILL_OVERRIDE_KMH -> false
+            rawKmh >= START_KMH && (accuracyKmh == null || rawKmh > accuracyKmh) -> true
+            rawKmh < STOP_KMH -> false
+            else -> moving
+        }
+        return if (moving) rawKmh else 0f
+    }
+}
+
+/**
+ * Finds 0 to 60 and 0 to 100 km/h runs. When speed crosses a target it looks back for the last stop, and rejects
+ * the run if speed dropped on the way, so the timer never needs to be armed in advance.
+ * All times are elapsedRealtimeNanos.
+ */
+class LaunchDetector {
+    companion object {
+        val TARGETS_KMH = listOf(60, 100)
+        private const val WINDOW_NANOS = 40_000_000_000L
+        private const val STANDSTILL_KMH = 3f
+        private const val ALLOWED_DIP_KMH = 8f
+        private const val MIN_SECONDS = 1.5f
+        private fun maxSeconds(target: Int) = if (target <= 60) 15f else 30f
+    }
+
+    private data class Fix(val nanos: Long, val speedKmh: Float)
+
+    private val fixes = ArrayDeque<Fix>()
+    private var movementStartNanos = 0L
+
+    fun reset() {
+        fixes.clear()
+        movementStartNanos = 0L
+    }
+
+    /** Called when the motion sensors first feel the bike move after being still. */
+    fun onMovementStart(nanos: Long) {
+        movementStartNanos = nanos
+    }
+
+    /** Returns any runs completed by this GPS fix, as target km/h to seconds. */
+    fun onFix(nanos: Long, speedKmh: Float): List<Pair<Int, Float>> {
+        fixes.addLast(Fix(nanos, speedKmh))
+        while (fixes.isNotEmpty() && nanos - fixes.first().nanos > WINDOW_NANOS) fixes.removeFirst()
+        if (fixes.size < 2) return emptyList()
+        val previous = fixes[fixes.size - 2]
+        return TARGETS_KMH.mapNotNull { target ->
+            if (previous.speedKmh >= target || speedKmh < target) return@mapNotNull null
+            val startNanos = launchStartNanos() ?: return@mapNotNull null
+            val fraction = ((target - previous.speedKmh) / (speedKmh - previous.speedKmh)).coerceIn(0f, 1f)
+            val crossingNanos = previous.nanos + ((nanos - previous.nanos) * fraction).toLong()
+            val seconds = (crossingNanos - startNanos) / 1_000_000_000f
+            if (seconds in MIN_SECONDS..maxSeconds(target)) target to seconds else null
+        }
+    }
+
+    private fun launchStartNanos(): Long? {
+        for (index in fixes.size - 1 downTo 1) {
+            val later = fixes[index]
+            val earlier = fixes[index - 1]
+            if (later.speedKmh < earlier.speedKmh - ALLOWED_DIP_KMH) return null
+            if (earlier.speedKmh <= STANDSTILL_KMH) {
+                if (movementStartNanos in earlier.nanos..later.nanos) return movementStartNanos
+                return extrapolatedStart(index, earlier, later)
+            }
+        }
+        return null
+    }
+
+    // Projects the first second of acceleration back to 0 km/h to find when the pull began between two GPS fixes.
+    private fun extrapolatedStart(laterIndex: Int, earlier: Fix, later: Fix): Long {
+        val next = fixes.getOrNull(laterIndex + 1) ?: return earlier.nanos + (later.nanos - earlier.nanos) / 2
+        val gainedKmh = next.speedKmh - later.speedKmh
+        if (gainedKmh <= 0f) return earlier.nanos + (later.nanos - earlier.nanos) / 2
+        val kmhPerNano = gainedKmh / (next.nanos - later.nanos)
+        val start = later.nanos - ((later.speedKmh - earlier.speedKmh) / kmhPerNano).toLong()
+        return start.coerceIn(earlier.nanos, later.nanos)
+    }
+}
