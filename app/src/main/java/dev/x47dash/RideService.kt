@@ -60,6 +60,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         private const val HANDLING_HOLD_NANOS = 1_500_000_000L
         private const val GPS_LEAN_AGREEMENT_DEGREES = 15f
         private const val GPS_LEAN_FRESH_NANOS = 2_000_000_000L
+        private const val MAX_FIX_GAP_MILLIS = 5_000L
 
         fun send(context: Context, action: String) {
             context.startForegroundService(Intent(context, RideService::class.java).setAction(action))
@@ -94,6 +95,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private var launchStartNanos = 0L
     private var previousFixSpeedKmh = 0f
     private var previousFixNanos = 0L
+    private var lastMovingCheckNanos = 0L
 
     private val stopAfterUnplug = Runnable { stopRide() }
 
@@ -168,6 +170,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         launchArmed = false
         launchMoving = false
         previousFixNanos = 0L
+        lastMovingCheckNanos = 0L
         RideHub.ride.value = RideState(isRiding = true, startedAtMillis = System.currentTimeMillis())
         locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, this, Looper.getMainLooper())
         listOf(Sensor.TYPE_GRAVITY, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_LINEAR_ACCELERATION).forEach { type ->
@@ -196,6 +199,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
                 bestZeroTo60 = state.bestZeroTo60,
                 bestZeroTo100 = state.bestZeroTo100,
                 route = route.toList(),
+                movingMillis = state.movingMillis,
             )
             RideStore.save(this, record)
             RideHub.finishedRide.value = record
@@ -215,16 +219,30 @@ class RideService : Service(), LocationListener, SensorEventListener {
         checkSpeedAlert(speedKmh)
 
         val state = RideHub.ride.value
+        val fixNanos = location.elapsedRealtimeNanos
+        val sinceLastFixMillis = if (lastMovingCheckNanos == 0L) 0L else (fixNanos - lastMovingCheckNanos) / 1_000_000
+        lastMovingCheckNanos = fixNanos
+        val movingMillis = state.movingMillis +
+            if (speedKmh > MIN_MOVING_KMH && sinceLastFixMillis in 1..MAX_FIX_GAP_MILLIS) sinceLastFixMillis else 0L
         var distance = state.distanceMeters
         if (location.accuracy <= 25f) {
             val previous = previousLocation
             if (previous != null && speedKmh > MIN_MOVING_KMH) distance += previous.distanceTo(location)
             if (previous == null || speedKmh > MIN_MOVING_KMH) {
                 previousLocation = location
-                route.add(RoutePoint(location.latitude, location.longitude, speedKmh))
+                route.add(
+                    RoutePoint(
+                        latitude = location.latitude,
+                        longitude = location.longitude,
+                        speedKmh = speedKmh,
+                        leanDegrees = state.leanDegrees,
+                        secondsFromStart = (System.currentTimeMillis() - state.startedAtMillis) / 1000f,
+                    )
+                )
             }
         }
         RideHub.ride.value = state.copy(
+            movingMillis = movingMillis,
             hasGpsFix = true,
             speedKmh = speedKmh,
             topSpeedKmh = max(state.topSpeedKmh, speedKmh),

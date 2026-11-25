@@ -14,6 +14,7 @@ data class LaunchResult(val label: String, val seconds: Float, val bestSeconds: 
 data class RideState(
     val isRiding: Boolean = false,
     val startedAtMillis: Long = 0L,
+    val movingMillis: Long = 0L,
     val hasGpsFix: Boolean = false,
     val speedKmh: Float = 0f,
     val topSpeedKmh: Float = 0f,
@@ -38,6 +39,7 @@ object RideHub {
     val nowPlaying = MutableStateFlow<NowPlaying?>(null)
     val callerName = MutableStateFlow<String?>(null)
     val finishedRide = MutableStateFlow<RideRecord?>(null)
+    val bikeAlert = MutableStateFlow<BikeAlert?>(null)
 
     @Volatile
     var mediaController: MediaController? = null
@@ -53,6 +55,14 @@ object Prefs {
     fun autoStart(context: Context) = store(context).getBoolean("auto_start", true)
 
     fun setAutoStart(context: Context, enabled: Boolean) = store(context).edit().putBoolean("auto_start", enabled).apply()
+
+    fun batteryKwh(context: Context) = store(context).getFloat("battery_kwh", 11f).toDouble()
+
+    fun setBatteryKwh(context: Context, kwh: Float) = store(context).edit().putFloat("battery_kwh", kwh).apply()
+
+    fun tripResetAtMillis(context: Context) = store(context).getLong("trip_reset_at", 0L)
+
+    fun resetTrip(context: Context) = store(context).edit().putLong("trip_reset_at", System.currentTimeMillis()).apply()
 
     fun speedAlertKmh(context: Context) = store(context).getInt("speed_alert_kmh", 0)
 

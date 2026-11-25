@@ -17,10 +17,12 @@ class NavListener : NotificationListenerService() {
     companion object {
         const val MAPS_PACKAGE = "com.google.android.apps.maps"
         private const val CALLER_BANNER_MILLIS = 10_000L
+        private const val BIKE_ALERT_BANNER_MILLIS = 15_000L
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private val clearCaller = Runnable { RideHub.callerName.value = null }
+    private val clearBikeAlert = Runnable { RideHub.bikeAlert.value = null }
     private var sessionManager: MediaSessionManager? = null
     private var controller: MediaController? = null
 
@@ -76,6 +78,14 @@ class NavListener : NotificationListenerService() {
                 eta = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty(),
                 arrow = runCatching { notification.getLargeIcon()?.loadDrawable(this)?.toBitmap() }.getOrNull(),
             )
+            statusBarNotification.packageName == BikeAlertStore.ULTRAVIOLETTE_PACKAGE && (title.isNotBlank() || text.isNotBlank()) -> {
+                val alert = BikeAlert(statusBarNotification.postTime, title, text)
+                if (BikeAlertStore.add(this, alert)) {
+                    RideHub.bikeAlert.value = alert
+                    handler.removeCallbacks(clearBikeAlert)
+                    handler.postDelayed(clearBikeAlert, BIKE_ALERT_BANNER_MILLIS)
+                }
+            }
             notification.category == Notification.CATEGORY_CALL && title.isNotBlank() -> {
                 RideHub.callerName.value = title
                 handler.removeCallbacks(clearCaller)

@@ -5,7 +5,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-data class RoutePoint(val latitude: Double, val longitude: Double, val speedKmh: Float?)
+data class RoutePoint(
+    val latitude: Double,
+    val longitude: Double,
+    val speedKmh: Float?,
+    val leanDegrees: Float? = null,
+    val secondsFromStart: Float? = null,
+)
 
 data class RideRecord(
     val startedAtMillis: Long,
@@ -18,21 +24,31 @@ data class RideRecord(
     val bestZeroTo60: Float?,
     val bestZeroTo100: Float?,
     val route: List<RoutePoint>,
-)
+    val movingMillis: Long? = null,
+) {
+    val stillMillis get() = movingMillis?.let { moving -> (durationMillis - moving).coerceAtLeast(0) }
+}
 
 object RideStore {
     private fun folder(context: Context) = File(context.filesDir, "rides").apply { mkdirs() }
 
     fun save(context: Context, record: RideRecord) {
         val route = JSONArray()
+        // Points are positional [lat, lon, speed, lean, seconds]; older rides stop after speed or after lon.
         record.route.forEach { point ->
             val entry = JSONArray().put(point.latitude).put(point.longitude)
-            point.speedKmh?.let { speed -> entry.put(speed.toDouble()) }
+            point.speedKmh?.let { speed ->
+                entry.put(speed.toDouble())
+                if (point.leanDegrees != null && point.secondsFromStart != null) {
+                    entry.put(point.leanDegrees.toDouble()).put(point.secondsFromStart.toDouble())
+                }
+            }
             route.put(entry)
         }
         val json = JSONObject()
             .put("startedAtMillis", record.startedAtMillis)
             .put("durationMillis", record.durationMillis)
+            .put("movingMillis", record.movingMillis ?: JSONObject.NULL)
             .put("distanceMeters", record.distanceMeters)
             .put("topSpeedKmh", record.topSpeedKmh.toDouble())
             .put("maxLeanLeft", record.maxLeanLeft.toDouble())
@@ -44,6 +60,10 @@ object RideStore {
         File(folder(context), "${record.startedAtMillis}.json").writeText(json.toString())
     }
 
+    fun delete(context: Context, startedAtMillis: Long) {
+        File(folder(context), "$startedAtMillis.json").delete()
+    }
+
     fun loadAll(context: Context): List<RideRecord> =
         folder(context).listFiles { file -> file.extension == "json" }.orEmpty()
             .mapNotNull { file -> runCatching { parse(JSONObject(file.readText())) }.getOrNull() }
@@ -53,7 +73,8 @@ object RideStore {
         val routeArray = json.getJSONArray("route")
         val route = (0 until routeArray.length()).map { index ->
             val point = routeArray.getJSONArray(index)
-            RoutePoint(point.getDouble(0), point.getDouble(1), if (point.length() > 2) point.getDouble(2).toFloat() else null)
+            fun optionalAt(position: Int) = if (point.length() > position) point.getDouble(position).toFloat() else null
+            RoutePoint(point.getDouble(0), point.getDouble(1), optionalAt(2), optionalAt(3), optionalAt(4))
         }
         fun optionalFloat(key: String) = if (json.isNull(key)) null else json.getDouble(key).toFloat()
         return RideRecord(
@@ -67,6 +88,7 @@ object RideStore {
             bestZeroTo60 = optionalFloat("bestZeroTo60"),
             bestZeroTo100 = optionalFloat("bestZeroTo100"),
             route = route,
+            movingMillis = if (json.has("movingMillis") && !json.isNull("movingMillis")) json.getLong("movingMillis") else null,
         )
     }
 }

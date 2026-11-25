@@ -5,16 +5,21 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -51,6 +56,8 @@ object Palette {
     val Void = Color(0xFF000000)
     val Graphite = Color(0xFF15151C)
     val GraphiteLine = Color(0xFF282833)
+    val Raised = Color(0xFF2B2B37)
+    val Edge = Color(0x24FFFFFF)
     val Fog = Color(0xFF9A9AA8)
     val Paper = Color(0xFFF2F2F5)
     val Signal = Color(0xFFFF5A4E)
@@ -112,17 +119,63 @@ fun Stat(
 }
 
 @Composable
-fun RoundIconButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, diameter: Dp = 48.dp) {
+fun RoundIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    diameter: Dp = 48.dp,
+    onCard: Boolean = false,
+    tint: Color = Palette.Paper,
+) {
     Box(
         modifier
             .size(diameter)
             .clip(CircleShape)
-            .background(Palette.Graphite)
+            .then(if (onCard) Modifier.background(Palette.Raised).border(1.dp, Palette.Edge, CircleShape) else Modifier.background(Palette.Graphite))
             .clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = Palette.Paper, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
     }
+}
+
+enum class PillStyle { Plain, Light, Accent, Danger }
+
+@Composable
+fun ActionPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, style: PillStyle = PillStyle.Plain) {
+    val accent = LocalAccent.current
+    val shape = RoundedCornerShape(24.dp)
+    // Plain and danger pills sit on both black screens and graphite cards, so they need their own lighter fill and an edge.
+    val background = when (style) {
+        PillStyle.Plain, PillStyle.Danger -> Modifier.background(Palette.Raised).border(1.dp, Palette.Edge, shape)
+        PillStyle.Light -> Modifier.background(Palette.Paper)
+        PillStyle.Accent -> Modifier.background(accent.brush())
+    }
+    val textColor = when (style) {
+        PillStyle.Plain -> Palette.Paper
+        PillStyle.Danger -> Palette.Signal
+        PillStyle.Light, PillStyle.Accent -> Palette.Void
+    }
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .then(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = textColor, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** Splits a duration into a value and unit for [Stat], for example "6:24" "min" or "1:05" "h". */
+fun durationParts(millis: Long): Pair<String, String> {
+    val totalSeconds = millis / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    return if (hours > 0) "%d:%02d".format(hours, minutes) to "h" else "%d:%02d".format(minutes, totalSeconds % 60) to "min"
 }
 
 @Composable
@@ -134,15 +187,37 @@ fun ScreenHeader(title: String, onBack: () -> Unit) {
     }
 }
 
+/**
+ * Street map when online, simple trace when offline. With [height] set, the offline trace shrinks to the route's
+ * own shape instead of floating in an empty box; without it the caller's modifier decides the size.
+ */
 @Composable
-fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, interactive: Boolean = false) {
+fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, interactive: Boolean = false) {
     if (route.size < 2) {
         Text("Not enough GPS points to draw this route.", color = Palette.Fog, fontSize = 14.sp, modifier = modifier)
         return
     }
     val context = LocalContext.current
     val online = remember { hasInternet(context) }
-    if (online) RouteMap(route, modifier, interactive) else BasicRouteTrace(route, modifier)
+    if (online) {
+        RouteMap(route, if (height != null) modifier.height(height) else modifier, interactive)
+        return
+    }
+    val shapeRatio = remember(route) { routeAspectRatio(route) }
+    val framed = (if (height != null) modifier.heightIn(max = height).aspectRatio(shapeRatio) else modifier)
+        .clip(RoundedCornerShape(20.dp))
+        .background(Palette.Void.copy(alpha = 0.45f))
+        .padding(12.dp)
+    BasicRouteTrace(route, framed)
+}
+
+private fun routeAspectRatio(route: List<RoutePoint>): Float {
+    val minLatitude = route.minOf { point -> point.latitude }
+    val maxLatitude = route.maxOf { point -> point.latitude }
+    val longitudeScale = cos(Math.toRadians((minLatitude + maxLatitude) / 2))
+    val spanX = (route.maxOf { point -> point.longitude } - route.minOf { point -> point.longitude }) * longitudeScale
+    val spanY = maxLatitude - minLatitude
+    return if (spanY <= 0.0) 3f else (spanX / spanY).toFloat().coerceIn(1.2f, 3f)
 }
 
 private fun hasInternet(context: Context): Boolean {

@@ -7,7 +7,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,12 +32,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -66,12 +72,15 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val MAX_RING_SPEED_KMH = 160f
+private const val RECENT_ALERT_MILLIS = 24 * 3_600_000L
 private const val LAUNCH_FLASH_MILLIS = 6_000L
 private const val HOLD_TO_END_MILLIS = 1_200
 private const val EMPTY_VALUE = "—"
@@ -89,8 +98,12 @@ fun DashScreen(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: 
             summary != null -> RideSummary(activity, summary, onDone = { RideHub.finishedRide.value = null })
             else -> GarageView(activity, onOpenRides, onOpenSettings)
         }
-        callerName?.let { name ->
-            CallerBanner(name, Modifier.align(Alignment.TopCenter).padding(16.dp))
+        val bikeAlert by RideHub.bikeAlert.collectAsState()
+        val caller = callerName
+        val alert = bikeAlert
+        when {
+            caller != null -> CallerBanner(caller, Modifier.align(Alignment.TopCenter).padding(16.dp))
+            alert != null -> BikeAlertBanner(alert, Modifier.align(Alignment.TopCenter).padding(16.dp))
         }
     }
 }
@@ -102,6 +115,11 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     val nowMillis = rememberNow()
     val launch = ride.lastLaunch?.takeIf { result -> nowMillis - result.atMillis < LAUNCH_FLASH_MILLIS }
     val speedAlertKmh = remember { Prefs.speedAlertKmh(activity) }
+    val batteryAtStart = remember { BatteryTracker.estimate(activity, RideStore.loadAll(activity)) }
+    // ponytail: during the ride this uses your average Wh/km, not the speed model; the saved ride gets the full estimate.
+    val liveBattery = batteryAtStart?.let { start ->
+        (start.percentNow - ride.distanceMeters / 1000 * start.whPerKm / BatteryTracker.capacityWh(activity) * 100).toFloat().coerceAtLeast(0f)
+    }
     val overLimit = speedAlertKmh > 0 && ride.speedKmh > speedAlertKmh
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
@@ -119,7 +137,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     TurnPanel(nextTurn, activity::openMaps)
-                    if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis)
+                    if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis, liveBattery)
                     nowPlaying?.let { playing -> MusicPill(playing) } ?: Spacer(Modifier.height(1.dp))
                     RideActions(activity)
                 }
@@ -148,7 +166,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                 TurnPanel(nextTurn, activity::openMaps)
                 SpeedRing(ride, overLimit, Modifier.fillMaxWidth(0.84f))
                 LeanHorizon(ride)
-                if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis)
+                if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis, liveBattery)
                 nowPlaying?.let { playing -> MusicPill(playing) }
                 RideActions(activity)
             }
@@ -255,11 +273,15 @@ private fun LeanSide(label: String, degrees: Float, maxDegrees: Float, active: B
 }
 
 @Composable
-private fun TripStats(ride: RideState, nowMillis: Long) {
+private fun TripStats(ride: RideState, nowMillis: Long, batteryPercent: Float?) {
     Row(Modifier.fillMaxWidth()) {
         Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f))
         Stat("Ride time", rideTimeText(ride, nowMillis), modifier = Modifier.weight(1f))
-        Stat("Heading", headingText(ride.headingDegrees), modifier = Modifier.weight(0.8f))
+        if (batteryPercent != null) {
+            Stat("Battery", "~${batteryPercent.roundToInt()}", "%", Modifier.weight(0.9f))
+        } else {
+            Stat("Heading", headingText(ride.headingDegrees), modifier = Modifier.weight(0.8f))
+        }
         Stat("Time", formatTime("h:mm", nowMillis), formatTime("a", nowMillis), Modifier.weight(1f))
     }
 }
@@ -477,10 +499,13 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
     val accent = LocalAccent.current
     val hours = ride.durationMillis / 3_600_000f
     val averageKmh = if (hours > 0f) (ride.distanceMeters / 1000 / hours).roundToInt() else 0
+    val batteryUsed = remember(ride) {
+        BatteryTracker.ridePercent(activity, ride, BatteryTracker.calibrate(activity, RideStore.loadAll(activity)).factor)
+    }
     val stats = @Composable { columns: Int ->
         val items = listOfNotNull(
             Triple("Distance", "%.1f".format(ride.distanceMeters / 1000), "km"),
-            Triple("Duration", "${ride.durationMillis / 60_000}", "min"),
+            Triple("Battery used", "~%.1f".format(batteryUsed), "%"),
             Triple("Average", "$averageKmh", "km/h"),
             Triple("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h"),
             Triple("Lean left", "${ride.maxLeanLeft.roundToInt()}°", null),
@@ -499,29 +524,10 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
         }
     }
     val actions = @Composable {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(60.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Palette.Graphite)
-                    .clickable { GpxExport.share(activity, ride) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("Share GPX", color = Palette.Paper, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-            }
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(60.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(accent.brush())
-                    .clickable(onClick = onDone),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("Done", color = Palette.Void, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionPill("Share card", { ShareCard.share(activity, ride, accent) }, Modifier.weight(1f), PillStyle.Light)
+            ActionPill("Share GPX", { GpxExport.share(activity, ride) }, Modifier.weight(1f))
+            ActionPill("Done", onDone, Modifier.weight(1f), PillStyle.Accent)
         }
     }
     val header = @Composable {
@@ -538,16 +544,26 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
                     header()
                     RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f), interactive = true)
                 }
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    TimeRow(ride)
                     stats(3)
+                    RideGraphs(ride.route)
                     actions()
                 }
             }
         } else {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
                 header()
-                RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f), interactive = true)
+                RouteTrace(ride.route, Modifier.fillMaxWidth(), height = 280.dp, interactive = true)
+                TimeRow(ride)
                 stats(3)
+                RideGraphs(ride.route)
                 actions()
             }
         }
@@ -559,9 +575,34 @@ private data class Readiness(val label: String, val ready: Boolean)
 @Composable
 private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
     val nowMillis = rememberNow()
-    val lastRide = remember { RideStore.loadAll(activity).firstOrNull() }
+    val rides = remember { RideStore.loadAll(activity) }
+    val lastRide = rides.firstOrNull()
     var refreshKey by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
+    var rain by remember { mutableStateOf<RainOutlook?>(null) }
+    LaunchedEffect(refreshKey) {
+        rain = withContext(Dispatchers.IO) { runCatching { RainCheck.fetch(activity) }.getOrNull() }
+    }
+    val recentAlert = remember(refreshKey) {
+        BikeAlertStore.loadAll(activity).firstOrNull()?.takeIf { alert -> System.currentTimeMillis() - alert.atMillis < RECENT_ALERT_MILLIS }
+    }
+    val tripKm = remember(refreshKey) { RideStats.totalsSince(rides, Prefs.tripResetAtMillis(activity)).distanceMeters / 1000 }
+    var batteryVersion by remember { mutableIntStateOf(0) }
+    var showLogBattery by remember { mutableStateOf(false) }
+    val battery = remember(refreshKey, batteryVersion) { BatteryTracker.estimate(activity, rides) }
+    if (showLogBattery) {
+        LogBatteryDialog(
+            onDismiss = { showLogBattery = false },
+            onSave = { percent, justCharged, missedRide ->
+                BatteryTracker.add(activity, BatteryReading(System.currentTimeMillis(), percent, justCharged, missedRide))
+                showLogBattery = false
+                batteryVersion++
+            },
+        )
+    }
+    val garageInfo = @Composable {
+        GarageInfo(rides.sumOf { ride -> ride.distanceMeters } / 1000, tripKm, rain, recentAlert, battery) { showLogBattery = true }
+    }
     val readiness = remember(refreshKey) {
         listOf(
             Readiness("Location", activity.hasLocationPermission()),
@@ -576,9 +617,10 @@ private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSe
             Column(Modifier.fillMaxSize()) {
                 GarageTopBar(onOpenRides, onOpenSettings)
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom)) {
                         ClockBlock(nowMillis)
                         ReadinessRow(readiness, onOpenSettings)
+                        garageInfo()
                     }
                     Column(
                         Modifier.weight(1f).fillMaxHeight(),
@@ -600,6 +642,8 @@ private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSe
                 ClockBlock(nowMillis)
                 Spacer(Modifier.height(20.dp))
                 ReadinessRow(readiness, onOpenSettings)
+                Spacer(Modifier.height(20.dp))
+                garageInfo()
                 Spacer(Modifier.weight(1f))
                 if (lastRide != null) {
                     LastRideBlock(lastRide, traceHeight = 140.dp)
@@ -612,6 +656,73 @@ private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSe
                 }
                 Spacer(Modifier.height(20.dp))
                 StartRideButton(activity)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GarageInfo(
+    odometerKm: Double,
+    tripKm: Double,
+    rain: RainOutlook?,
+    recentAlert: BikeAlert?,
+    battery: BatteryEstimate?,
+    onLogBattery: () -> Unit,
+) {
+    val accent = LocalAccent.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (battery != null) {
+                Stat("Battery", "~${battery.percentNow.roundToInt()}", "%", Modifier.weight(1f), valueSize = 20.sp)
+                Stat("Range", "~${battery.rangeKm.roundToInt()}", "km", Modifier.weight(1f), valueSize = 20.sp)
+            } else {
+                Text("Log your battery % to see estimates.", color = Palette.Fog, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            }
+            ActionPill("Log battery", onLogBattery)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            Stat("Odometer", "%.1f".format(odometerKm), "km", valueSize = 20.sp)
+            Stat("Trip", "%.1f".format(tripKm), "km", valueSize = 20.sp)
+        }
+        rain?.let { outlook ->
+            Text(outlook.message, color = if (outlook.likely) Palette.Signal else accent.end, fontSize = 14.sp)
+        }
+        recentAlert?.let { alert ->
+            Text(
+                "Bike alert at ${formatTime("h:mm a", alert.atMillis)}: ${listOf(alert.title, alert.text).filter { part -> part.isNotBlank() }.joinToString(". ")}",
+                color = Palette.Fog,
+                fontSize = 14.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BikeAlertBanner(alert: BikeAlert, modifier: Modifier) {
+    val accent = LocalAccent.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Palette.Graphite)
+            .border(2.dp, accent.end, RoundedCornerShape(28.dp))
+            .padding(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(accent.brush()), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Notifications, contentDescription = null, tint = Palette.Void, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(16.dp))
+        Column {
+            Text("Ultraviolette alert", color = Palette.Fog, fontSize = 13.sp)
+            if (alert.title.isNotBlank()) {
+                Text(alert.title, color = Palette.Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (alert.text.isNotBlank()) {
+                Text(alert.text, color = Palette.Paper.copy(alpha = 0.85f), fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -676,7 +787,7 @@ private fun LastRideBlock(ride: RideRecord, traceHeight: Dp) {
             Stat("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h", Modifier.weight(1.2f), valueSize = 22.sp)
             Stat("Max lean", "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 22.sp)
         }
-        RouteTrace(ride.route, Modifier.fillMaxWidth().height(traceHeight))
+        RouteTrace(ride.route, Modifier.fillMaxWidth(), height = traceHeight)
     }
 }
 
