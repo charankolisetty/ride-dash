@@ -1,6 +1,10 @@
 package dev.x47dash
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +51,14 @@ object ChargeMath {
 }
 
 @Composable
+private fun ResultRow(label: String, value: String) {
+    Column {
+        Text(label, color = Palette.Fog, fontSize = 13.sp)
+        Text(value, color = Palette.Paper, fontSize = 17.sp)
+    }
+}
+
+@Composable
 fun ChargingScreen(activity: MainActivity, onBack: () -> Unit) {
     val accent = LocalAccent.current
     val capacityWh = remember { BatteryTracker.capacityWh(activity) }
@@ -84,7 +96,7 @@ fun ChargingScreen(activity: MainActivity, onBack: () -> Unit) {
             OutlinedTextField(
                 value = fromText,
                 onValueChange = { typed -> fromText = typed.filter(Char::isDigit).take(3) },
-                label = { Text("From %") },
+                label = { Text("Battery now %") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 colors = fieldColors,
@@ -109,19 +121,34 @@ fun ChargingScreen(activity: MainActivity, onBack: () -> Unit) {
         OptionPills(CHARGERS, charger, Charger::name) { chosen -> charger = chosen }
         Text(charger.note, color = Palette.Fog, fontSize = 13.sp)
 
+        val addedPercent = (toPercent - fromPercent).coerceAtLeast(0)
         val minutes = ChargeMath.minutes(charger, fromPercent, toPercent).roundToInt()
         val wallKwh = ChargeMath.wallKwh(capacityWh, fromPercent, toPercent)
-        Row(Modifier.fillMaxWidth()) {
-            Stat("Time", "${minutes / 60}h ${"%02d".format(minutes % 60)}m", null,Modifier.weight(1f), valueColor = accent.end)
-            Stat("Cost", "₹${(wallKwh * tariff).roundToInt()}", null, Modifier.weight(1f), valueColor = accent.end)
-            Stat("From the wall", "%.1f".format(wallKwh), "units", Modifier.weight(1f))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Palette.Graphite)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("$fromPercent% to $toPercent%", color = accent.end, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            if (addedPercent == 0) {
+                Text("The battery is already at $toPercent% or more.", color = Palette.Fog, fontSize = 15.sp)
+            } else {
+                ResultRow("Charge added", "$addedPercent%, ${"%.1f".format(capacityWh / 1000 * addedPercent / 100)} kWh into the battery")
+                ResultRow("Time on ${charger.name}", "About ${minutes / 60} h ${"%02d".format(minutes % 60)} min${if (charger.isEstimate) ", rough guess" else ""}")
+                ResultRow("Ready by", "${formatTime("h:mm a", System.currentTimeMillis() + minutes * 60_000L)} if you plug in now")
+                ResultRow("Cost", "₹${(wallKwh * tariff).roundToInt()} for ${"%.1f".format(wallKwh)} units from the wall at ₹${tariffText.ifEmpty { "0" }} per unit")
+                estimate?.let { known -> ResultRow("Range after", "About ${(capacityWh * toPercent / 100 / known.whPerKm).roundToInt()} km") }
+            }
         }
         if (estimate != null && tariff > 0f) {
             val rupeesPer100Km = estimate.whPerKm / 1000 * 100 * (1 + CHARGING_LOSS) * tariff
             Text("Riding costs you about ₹${rupeesPer100Km.roundToInt()} per 100 km at this tariff.", color = Palette.Paper, fontSize = 15.sp)
         }
         Text(
-            "Times scale Ultraviolette's published 20 to 80% figures. Charging slows above 80%, so a full charge takes longer than shown. Cost adds 10% for charging losses.",
+            "Battery now starts from the app's estimate. Change it to what the bike shows. Times scale Ultraviolette's published 20 to 80% figures. Charging slows above 80%, so a full charge takes longer than shown. Cost adds 10% for charging losses.",
             color = Palette.Fog,
             fontSize = 13.sp,
         )
