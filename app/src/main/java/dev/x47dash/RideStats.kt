@@ -11,7 +11,8 @@ data class PersonalBests(
     val zeroTo60: Best?,
     val zeroTo100: Best?,
     val maxLean: Best?,
-    val maxGForce: Best?,
+    val maxBrakingG: Best?,
+    val maxCorneringG: Best?,
 )
 
 object RideStats {
@@ -63,7 +64,8 @@ object RideStats {
             maxLean = highest { ride ->
                 maxOf(ride.maxLeanLeft, ride.maxLeanRight).takeIf { lean -> lean in 0.5f..PLAUSIBLE_LEAN_DEGREES }
             },
-            maxGForce = highest { ride -> ride.maxGForce.takeIf { force -> force in 0.01f..PLAUSIBLE_G_FORCE } },
+            maxBrakingG = highest { ride -> ride.maxBrakingG?.takeIf { force -> force in 0.01f..PLAUSIBLE_G_FORCE } },
+            maxCorneringG = highest { ride -> ride.maxCorneringG?.takeIf { force -> force in 0.01f..PLAUSIBLE_G_FORCE } },
         )
     }
 }

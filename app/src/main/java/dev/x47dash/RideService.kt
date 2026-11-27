@@ -56,6 +56,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         private const val NOTIFICATION_INTERVAL_MILLIS = 10_000L
         private const val MAX_PLAUSIBLE_LEAN = 55f
         private const val MAX_PLAUSIBLE_G = 1.5f
+        private const val MAX_PLAUSIBLE_LONGITUDINAL_G = 1.2f
         private const val HANDLING_RATE_RAD = 1.2f
         private const val HANDLING_HOLD_NANOS = 1_500_000_000L
         private const val GPS_LEAN_AGREEMENT_DEGREES = 15f
@@ -77,7 +78,9 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private var hasGravity = false
     private var speedMps = 0f
     private var smoothedLean = 0f
-    private var smoothedGForce = 0f
+    private val longitudinalMeter = LongitudinalG()
+    private var latestLongitudinalG = 0f
+    private var smoothedCorneringG = 0f
     private var handlingUntilNanos = 0L
     private var previousBearing: Float? = null
     private var previousBearingNanos = 0L
@@ -161,7 +164,9 @@ class RideService : Service(), LocationListener, SensorEventListener {
         previousLocation = null
         speedMps = 0f
         smoothedLean = 0f
-        smoothedGForce = 0f
+        longitudinalMeter.reset()
+        latestLongitudinalG = 0f
+        smoothedCorneringG = 0f
         handlingUntilNanos = 0L
         previousBearing = null
         gpsLeanDegrees = null
@@ -195,6 +200,9 @@ class RideService : Service(), LocationListener, SensorEventListener {
                 maxLeanLeft = state.maxLeanLeft,
                 maxLeanRight = state.maxLeanRight,
                 maxGForce = state.maxGForce,
+                maxAccelerationG = state.maxAccelerationG,
+                maxBrakingG = state.maxBrakingG,
+                maxCorneringG = state.maxCorneringG,
                 bestZeroTo60 = state.bestZeroTo60,
                 bestZeroTo100 = state.bestZeroTo100,
                 route = route.toList(),
@@ -218,6 +226,9 @@ class RideService : Service(), LocationListener, SensorEventListener {
         speedMps = speedKmh / 3.6f
         val fixNanos = location.elapsedRealtimeNanos
         launchDetector.onFix(fixNanos, speedKmh).forEach { (target, seconds) -> recordLaunch(target, seconds) }
+        longitudinalMeter.onFix(fixNanos, speedKmh)?.let { force ->
+            if (abs(force) <= MAX_PLAUSIBLE_LONGITUDINAL_G) latestLongitudinalG = force
+        }
         updateGpsLean(location, speedKmh)
         checkSpeedAlert(speedKmh)
 
@@ -246,6 +257,8 @@ class RideService : Service(), LocationListener, SensorEventListener {
         }
         RideHub.ride.value = state.copy(
             movingMillis = movingMillis,
+            maxAccelerationG = max(state.maxAccelerationG, latestLongitudinalG),
+            maxBrakingG = max(state.maxBrakingG, -latestLongitudinalG),
             hasGpsFix = true,
             speedKmh = speedKmh,
             topSpeedKmh = max(state.topSpeedKmh, speedKmh),
@@ -328,7 +341,6 @@ class RideService : Service(), LocationListener, SensorEventListener {
             }
             Sensor.TYPE_LINEAR_ACCELERATION -> {
                 if (sqrt(dot(event.values, event.values)) > MOTION_ACCELERATION) noteMotion()
-                if (hasGravity) updateGForce(event.values)
             }
         }
         publishSensors(now)
@@ -356,12 +368,9 @@ class RideService : Service(), LocationListener, SensorEventListener {
                 .coerceIn(-MAX_PLAUSIBLE_LEAN, MAX_PLAUSIBLE_LEAN)
         }
         smoothedLean += (target - smoothedLean) * 0.06f
-    }
-
-    private fun updateGForce(acceleration: FloatArray) {
-        val vertical = dot(acceleration, upUnitVector())
-        val horizontalG = sqrt(max(0f, dot(acceleration, acceleration) - vertical * vertical)) / GRAVITY
-        smoothedGForce += (horizontalG - smoothedGForce) * 0.05f
+        // The same balance gives the sideways pull of a corner: speed x yaw rate, in G.
+        val corneringG = if (speedMps < MIN_LEAN_SPEED_MPS) 0f else abs(speedMps * yawRate / GRAVITY).coerceAtMost(MAX_PLAUSIBLE_G)
+        smoothedCorneringG += (corneringG - smoothedCorneringG) * 0.06f
     }
 
     private fun publishSensors(nowNanos: Long) {
@@ -373,13 +382,14 @@ class RideService : Service(), LocationListener, SensorEventListener {
         val gpsLean = gpsLeanDegrees?.takeIf { nowNanos - gpsLeanNanos < GPS_LEAN_FRESH_NANOS }
         val leanConfirmed = steady && (gpsLean == null || abs(smoothedLean - gpsLean) < GPS_LEAN_AGREEMENT_DEGREES)
         val countsForMax = state.speedKmh > MAX_COUNTED_SPEED_KMH && leanConfirmed
-        val shownGForce = smoothedGForce.coerceAtMost(MAX_PLAUSIBLE_G)
+        val combinedG = sqrt(latestLongitudinalG * latestLongitudinalG + smoothedCorneringG * smoothedCorneringG)
         RideHub.ride.value = state.copy(
             leanDegrees = if (steady) smoothedLean else 0f,
             maxLeanLeft = if (countsForMax) max(state.maxLeanLeft, smoothedLean) else state.maxLeanLeft,
             maxLeanRight = if (countsForMax) max(state.maxLeanRight, -smoothedLean) else state.maxLeanRight,
-            gForce = if (steady) shownGForce else 0f,
-            maxGForce = if (steady && smoothedGForce < MAX_PLAUSIBLE_G) max(state.maxGForce, smoothedGForce) else state.maxGForce,
+            maxCorneringG = if (countsForMax) max(state.maxCorneringG, smoothedCorneringG) else state.maxCorneringG,
+            gForce = if (steady) combinedG.coerceAtMost(MAX_PLAUSIBLE_G) else 0f,
+            maxGForce = if (steady && combinedG <= MAX_PLAUSIBLE_G) max(state.maxGForce, combinedG) else state.maxGForce,
         )
     }
 

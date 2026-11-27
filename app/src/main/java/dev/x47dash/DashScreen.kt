@@ -531,7 +531,7 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
             Triple("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h"),
             Triple("Lean left", "${ride.maxLeanLeft.roundToInt()}°", null),
             Triple("Lean right", "${ride.maxLeanRight.roundToInt()}°", null),
-            Triple("Max G", "%.2f".format(ride.maxGForce), null),
+        ) + gForceStats(ride) + listOfNotNull(
             ride.bestZeroTo60?.let { seconds -> Triple("0 to 60", "%.1f".format(seconds), "s") },
             ride.bestZeroTo100?.let { seconds -> Triple("0 to 100", "%.1f".format(seconds), "s") },
         )

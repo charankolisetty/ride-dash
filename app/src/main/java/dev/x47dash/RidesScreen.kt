@@ -182,7 +182,8 @@ private fun BestsCard(bests: PersonalBests) {
         }
         Row(Modifier.fillMaxWidth()) {
             BestStat("Max lean", bests.maxLean?.let { best -> "${best.value.roundToInt()}°" }, null, date(bests.maxLean), Modifier.weight(1f))
-            BestStat("Max G", bests.maxGForce?.let { best -> "%.2f".format(best.value) }, null, date(bests.maxGForce), Modifier.weight(2f))
+            BestStat("Hardest braking", bests.maxBrakingG?.let { best -> "%.2f".format(best.value) }, "G", date(bests.maxBrakingG), Modifier.weight(1f))
+            BestStat("Max cornering", bests.maxCorneringG?.let { best -> "%.2f".format(best.value) }, "G", date(bests.maxCorneringG), Modifier.weight(1f))
         }
     }
 }
@@ -242,7 +243,12 @@ private fun RideItem(ride: RideRecord, batteryPercent: Float, expanded: Boolean,
         Row(Modifier.fillMaxWidth()) {
             Stat("Lean left", "${ride.maxLeanLeft.roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 20.sp)
             Stat("Lean right", "${ride.maxLeanRight.roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 20.sp)
-            Stat("Max G", "%.2f".format(ride.maxGForce), modifier = Modifier.weight(1f), valueSize = 20.sp)
+            Spacer(Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth()) {
+            val forces = gForceStats(ride)
+            forces.forEach { (label, value, unit) -> Stat(label, value, unit, Modifier.weight(1f), valueSize = 20.sp) }
+            if (forces.size < 3) Spacer(Modifier.weight((3 - forces.size).toFloat()))
         }
         Row(Modifier.fillMaxWidth()) {
             Stat("0 to 60", secondsText(ride.bestZeroTo60), ride.bestZeroTo60?.let { "s" }, Modifier.weight(1f), valueSize = 20.sp)

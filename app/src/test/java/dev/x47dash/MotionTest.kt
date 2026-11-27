@@ -46,6 +46,25 @@ class MotionTest {
     }
 
     @Test
+    fun steadyPullAndBrakeGiveMatchingG() {
+        val meter = LongitudinalG()
+        var latest: Float? = null
+        // 12 km/h gained each second is 3.33 m/s², about 0.34 G.
+        listOf(0f, 12f, 24f, 36f, 48f).forEachIndexed { index, speed -> latest = meter.onFix(index * second, speed) ?: latest }
+        assertEquals(0.34f, latest!!, 0.01f)
+        listOf(36f, 24f, 12f).forEachIndexed { index, speed -> latest = meter.onFix((5 + index) * second, speed) ?: latest }
+        assertEquals(-0.34f, latest!!, 0.01f)
+    }
+
+    @Test
+    fun steadyCruiseReadsNearZeroG() {
+        val meter = LongitudinalG()
+        var latest: Float? = null
+        listOf(60f, 61f, 59f, 60f, 61f, 60f).forEachIndexed { index, speed -> latest = meter.onFix(index * second, speed) ?: latest }
+        assertTrue("cruise read ${latest!!}", kotlin.math.abs(latest!!) < 0.05f)
+    }
+
+    @Test
     fun pullWithABrakeOnTheWayIsIgnored() {
         val detector = LaunchDetector()
         val results = mutableListOf<Pair<Int, Float>>()

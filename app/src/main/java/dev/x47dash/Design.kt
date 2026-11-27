@@ -170,6 +170,19 @@ fun ActionPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
+/**
+ * G force as label, value and unit. Rides recorded before the split into accelerating, braking and cornering only
+ * have one combined figure that counted road vibration, so it is labelled as such.
+ */
+fun gForceStats(ride: RideRecord): List<Triple<String, String, String?>> {
+    val accelerating = ride.maxAccelerationG ?: return listOf(Triple("Max G, older reading", "%.2f".format(ride.maxGForce), null))
+    return listOf(
+        Triple("Accelerating", "%.2f".format(accelerating), "G"),
+        Triple("Braking", "%.2f".format(ride.maxBrakingG ?: 0f), "G"),
+        Triple("Cornering", "%.2f".format(ride.maxCorneringG ?: 0f), "G"),
+    )
+}
+
 /** Splits a duration into a value and unit for [Stat], for example "6:24" "min" or "1:05" "h". */
 fun durationParts(millis: Long): Pair<String, String> {
     val totalSeconds = millis / 1000

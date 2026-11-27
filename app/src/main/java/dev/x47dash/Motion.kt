@@ -26,6 +26,45 @@ class SpeedGate {
 }
 
 /**
+ * Accelerating and braking G from how fast GPS speed changes between fixes. Road vibration shakes the accelerometer
+ * but cannot change GPS speed, so it never reaches this number. Positive is speeding up, negative is braking.
+ */
+class LongitudinalG {
+    companion object {
+        private const val GRAVITY = 9.81f
+        private const val MIN_GAP_SECONDS = 0.5f
+        private const val MAX_GAP_SECONDS = 2.5f
+    }
+
+    private var lastNanos = 0L
+    private var lastSpeedKmh: Float? = null
+    private var lastRawG = 0f
+
+    fun reset() {
+        lastSpeedKmh = null
+        lastRawG = 0f
+    }
+
+    fun onFix(nanos: Long, speedKmh: Float): Float? {
+        val previousSpeed = lastSpeedKmh
+        val previousNanos = lastNanos
+        lastSpeedKmh = speedKmh
+        lastNanos = nanos
+        if (previousSpeed == null) return null
+        val seconds = (nanos - previousNanos) / 1_000_000_000f
+        if (seconds !in MIN_GAP_SECONDS..MAX_GAP_SECONDS) {
+            lastRawG = 0f
+            return null
+        }
+        val rawG = (speedKmh - previousSpeed) / 3.6f / seconds / GRAVITY
+        // Averaging two fixes halves the jitter of a single GPS speed reading.
+        val smoothedG = (rawG + lastRawG) / 2f
+        lastRawG = rawG
+        return smoothedG
+    }
+}
+
+/**
  * Finds 0 to 60 and 0 to 100 km/h runs. When speed crosses a target it looks back for the last stop, and rejects
  * the run if speed dropped on the way, so the timer never needs to be armed in advance.
  * All times are elapsedRealtimeNanos.

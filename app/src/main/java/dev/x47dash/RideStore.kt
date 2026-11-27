@@ -29,6 +29,9 @@ data class RideRecord(
     val route: List<RoutePoint>,
     val movingMillis: Long? = null,
     val samples: List<SpeedSample> = emptyList(),
+    val maxAccelerationG: Float? = null,
+    val maxBrakingG: Float? = null,
+    val maxCorneringG: Float? = null,
 ) {
     val stillMillis get() = movingMillis?.let { moving -> (durationMillis - moving).coerceAtLeast(0) }
 }
@@ -58,6 +61,9 @@ object RideStore {
             .put("maxLeanLeft", record.maxLeanLeft.toDouble())
             .put("maxLeanRight", record.maxLeanRight.toDouble())
             .put("maxGForce", record.maxGForce.toDouble())
+            .put("maxAccelerationG", record.maxAccelerationG?.toDouble() ?: JSONObject.NULL)
+            .put("maxBrakingG", record.maxBrakingG?.toDouble() ?: JSONObject.NULL)
+            .put("maxCorneringG", record.maxCorneringG?.toDouble() ?: JSONObject.NULL)
             .put("bestZeroTo60", record.bestZeroTo60?.toDouble() ?: JSONObject.NULL)
             .put("bestZeroTo100", record.bestZeroTo100?.toDouble() ?: JSONObject.NULL)
             .put("route", route)
@@ -85,7 +91,7 @@ object RideStore {
             fun optionalAt(position: Int) = if (point.length() > position) point.getDouble(position).toFloat() else null
             RoutePoint(point.getDouble(0), point.getDouble(1), optionalAt(2), optionalAt(3), optionalAt(4))
         }
-        fun optionalFloat(key: String) = if (json.isNull(key)) null else json.getDouble(key).toFloat()
+        fun optionalFloat(key: String) = if (!json.has(key) || json.isNull(key)) null else json.getDouble(key).toFloat()
         return RideRecord(
             startedAtMillis = json.getLong("startedAtMillis"),
             durationMillis = json.getLong("durationMillis"),
@@ -104,6 +110,9 @@ object RideStore {
                     SpeedSample(sample.getDouble(0).toFloat(), sample.getDouble(1).toFloat(), sample.getDouble(2).toFloat())
                 }
             }.orEmpty(),
+            maxAccelerationG = optionalFloat("maxAccelerationG"),
+            maxBrakingG = optionalFloat("maxBrakingG"),
+            maxCorneringG = optionalFloat("maxCorneringG"),
         )
     }
 }
