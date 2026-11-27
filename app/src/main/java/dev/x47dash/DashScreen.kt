@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
@@ -119,12 +120,28 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     val nowMillis = rememberNow()
     val launch = ride.lastLaunch?.takeIf { result -> nowMillis - result.atMillis < LAUNCH_FLASH_MILLIS }
     val speedAlertKmh = remember { Prefs.speedAlertKmh(activity) }
-    val batteryAtStart = remember { BatteryTracker.estimate(activity, RideStore.loadAll(activity)) }
-    // ponytail: during the ride this uses your average Wh/km, not the speed model; the saved ride gets the full estimate.
-    val liveBattery = batteryAtStart?.let { start ->
-        (start.percentNow - ride.distanceMeters / 1000 * start.whPerKm / BatteryTracker.capacityWh(activity) * 100).toFloat().coerceAtLeast(0f)
-    }
+    val anchor by RideHub.batteryAnchor.collectAsState()
+    val tripStatus by RideHub.tripStatus.collectAsState()
+    val capacityWh = remember { BatteryTracker.capacityWh(activity) }
+    val liveBattery = anchor?.let { known -> BatteryTracker.livePercent(known, ride.modelWhSoFar, capacityWh) }
     val overLimit = speedAlertKmh > 0 && ride.speedKmh > speedAlertKmh
+    var showBatteryUpdate by remember { mutableStateOf(false) }
+    if (showBatteryUpdate) {
+        LogBatteryDialog(onDismiss = { showBatteryUpdate = false }, startsAsCharged = false) { percent, justCharged, missedRide ->
+            BatteryTracker.add(activity, BatteryReading(System.currentTimeMillis(), percent, justCharged, missedRide))
+            val factor = anchor?.factor ?: BatteryTracker.calibrate(activity, RideStore.loadAll(activity)).factor
+            RideHub.batteryAnchor.value = BatteryAnchor(percent.toFloat(), ride.modelWhSoFar, factor)
+            showBatteryUpdate = false
+        }
+    }
+    val tripOrStats = @Composable {
+        when {
+            launch != null -> LaunchFlash(launch)
+            tripStatus != null -> TripStrip(tripStatus!!)
+            else -> TripStats(ride, nowMillis, liveBattery)
+        }
+    }
+    val rideActions = @Composable { RideActions(activity) { showBatteryUpdate = true } }
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
         val landscape = maxWidth > maxHeight * 1.3f && maxHeight < 520.dp
@@ -141,9 +158,9 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     TurnPanel(nextTurn, activity::openMaps)
-                    if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis, liveBattery)
+                    tripOrStats()
                     nowPlaying?.let { playing -> MusicPill(playing) } ?: Spacer(Modifier.height(1.dp))
-                    RideActions(activity)
+                    rideActions()
                 }
             }
             compact -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
@@ -160,7 +177,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                         Stat("Ride time", rideTimeText(ride, nowMillis))
                     }
                 }
-                RideActions(activity)
+                rideActions()
             }
             else -> Column(
                 Modifier.fillMaxSize(),
@@ -170,9 +187,9 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                 TurnPanel(nextTurn, activity::openMaps)
                 SpeedRing(ride, overLimit, Modifier.fillMaxWidth(0.78f))
                 LeanGauge(ride)
-                if (launch != null) LaunchFlash(launch) else TripStats(ride, nowMillis, liveBattery)
+                tripOrStats()
                 nowPlaying?.let { playing -> MusicPill(playing) }
-                RideActions(activity)
+                rideActions()
             }
         }
     }
@@ -469,9 +486,10 @@ private fun MediaButton(glyph: MediaGlyph, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RideActions(activity: MainActivity) {
+private fun RideActions(activity: MainActivity, onUpdateBattery: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         HoldToEndButton(Modifier.weight(1f)) { activity.stopRide() }
+        RoundIconButton(Icons.Filled.Edit, "Update battery", onUpdateBattery, diameter = 60.dp)
         RoundIconButton(Icons.Filled.Place, "Open Google Maps", activity::openMaps, diameter = 60.dp)
     }
 }
@@ -621,8 +639,41 @@ private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSe
             },
         )
     }
+    var showPlanTrip by remember { mutableStateOf(false) }
+    val tripPlan = remember(refreshKey, batteryVersion) { Prefs.tripPlan(activity) }
+    val capacityWh = remember { BatteryTracker.capacityWh(activity) }
+    val tripStatus = remember(tripPlan, battery) {
+        if (tripPlan == null || battery == null) return@remember null
+        val rodeKm = rides.filter { ride -> ride.startedAtMillis >= tripPlan.startedAtMillis }.sumOf { ride -> ride.distanceMeters } / 1000
+        TripGuard.status(tripPlan, rodeKm, battery.percentNow.toDouble(), TripGuard.PLANNING_SPEED_KMH, battery.factor, capacityWh)
+    }
+    if (showPlanTrip) {
+        TripPlanDialog(
+            batteryPercentNow = battery?.percentNow,
+            factor = battery?.factor ?: 1.0,
+            capacityWh = capacityWh,
+            onDismiss = { showPlanTrip = false },
+            onSave = { plan, typedBattery ->
+                typedBattery?.let { percent -> BatteryTracker.add(activity, BatteryReading(System.currentTimeMillis(), percent, false, false)) }
+                Prefs.setTripPlan(activity, plan)
+                showPlanTrip = false
+                batteryVersion++
+            },
+        )
+    }
     val garageInfo = @Composable {
         GarageInfo(rides.sumOf { ride -> ride.distanceMeters } / 1000, tripKm, rain, recentAlert, battery) { showLogBattery = true }
+        Spacer(Modifier.height(10.dp))
+        if (tripStatus != null) {
+            TripStrip(tripStatus) {
+                ActionPill("End trip", {
+                    Prefs.setTripPlan(activity, null)
+                    batteryVersion++
+                })
+            }
+        } else {
+            ActionPill("Plan trip", { showPlanTrip = true })
+        }
     }
     val readiness = remember(refreshKey) {
         listOf(

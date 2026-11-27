@@ -19,7 +19,11 @@ data class BatteryEstimate(
     val whPerKm: Float,
     val calibratedCycles: Int,
     val lastReading: BatteryReading,
+    val factor: Double,
 )
+
+/** Battery % known at the moment the ride's modelled energy was [modelWhAtAnchor]; live estimates count down from here. */
+data class BatteryAnchor(val percent: Float, val modelWhAtAnchor: Double, val factor: Double)
 
 data class CalibrationResult(val factor: Double, val whPerKm: Double?, val cycles: Int)
 
@@ -35,6 +39,7 @@ object BatteryTracker {
     private const val FALLBACK_WH_PER_KM = 45.0
     private const val GRAVITY = 9.81
     private const val SMOOTHING_RADIUS = 2
+    private const val MAX_LEARNING_GAP_MILLIS = 8 * 3_600_000L
 
     private fun file(context: Context) = File(context.filesDir, "battery_log.json")
 
@@ -92,19 +97,29 @@ object BatteryTracker {
         for (index in 1 until timed.size) {
             val seconds = (timed[index].first - timed[index - 1].first).coerceIn(0.0, 5.0)
             movingSeconds += seconds
-            energyJoules += (cruisingWatts(speeds[index]) + ELECTRONICS_WATTS) * seconds
-            val before = speeds[index - 1] / 3.6
-            val after = speeds[index] / 3.6
-            if (after > before) {
-                energyJoules += 0.5 * TOTAL_MASS_KG * (after * after - before * before) / DRIVE_EFFICIENCY * (1 - REGEN_RECOVERY)
-            }
+            energyJoules += stepJoules(speeds[index - 1], speeds[index], seconds)
         }
         val stillSeconds = (ride.durationMillis / 1000.0 - movingSeconds).coerceAtLeast(0.0)
         energyJoules += ELECTRONICS_WATTS * stillSeconds
         return energyJoules / 3600
     }
 
+    /** Energy for one step between two smoothed speeds: holding speed, electronics, and speeding up less what regen wins back. */
+    fun stepJoules(previousKmh: Double, kmh: Double, seconds: Double): Double {
+        var joules = (cruisingWatts(kmh) + ELECTRONICS_WATTS) * seconds
+        val before = previousKmh / 3.6
+        val after = kmh / 3.6
+        if (after > before) joules += 0.5 * TOTAL_MASS_KG * (after * after - before * before) / DRIVE_EFFICIENCY * (1 - REGEN_RECOVERY)
+        return joules
+    }
+
     fun cruisingWhPerKm(kmh: Double) = (cruisingWatts(kmh) + ELECTRONICS_WATTS) / kmh
+
+    fun livePercent(anchor: BatteryAnchor, modelWhSoFar: Double, capacityWh: Double) =
+        (anchor.percent - (modelWhSoFar - anchor.modelWhAtAnchor) * anchor.factor / capacityWh * 100).toFloat().coerceIn(0f, 100f)
+
+    private fun straddles(ride: RideRecord, atMillis: Long) =
+        atMillis > ride.startedAtMillis && atMillis < ride.startedAtMillis + ride.durationMillis
 
     /**
      * For each reading, what the app would have predicted from the reading before it, using only what it had learned
@@ -115,6 +130,7 @@ object BatteryTracker {
         return log.mapIndexed { index, reading ->
             val previous = log.getOrNull(index - 1)
             if (previous == null || reading.justCharged || reading.missedRide) return@mapIndexed reading to null
+            if (rides.any { ride -> straddles(ride, previous.atMillis) || straddles(ride, reading.atMillis) }) return@mapIndexed reading to null
             val factor = calibrate(context, rides, log.subList(0, index)).factor
             val inBetween = rides.filter { ride -> ride.startedAtMillis in previous.atMillis until reading.atMillis }
             val expected = previous.percent - inBetween.sumOf { ride -> ridePercent(context, ride, factor).toDouble() }
@@ -131,6 +147,9 @@ object BatteryTracker {
         var cycles = 0
         log.zipWithNext().forEach { (start, end) ->
             if (end.justCharged || end.missedRide || end.percent >= start.percent) return@forEach
+            // Readings hours apart include the bike's parked drain, and a reading taken mid ride splits that ride's energy.
+            if (end.atMillis - start.atMillis > MAX_LEARNING_GAP_MILLIS) return@forEach
+            if (rides.any { ride -> straddles(ride, start.atMillis) || straddles(ride, end.atMillis) }) return@forEach
             val inBetween = rides.filter { ride -> ride.startedAtMillis in start.atMillis until end.atMillis }
             if (inBetween.isEmpty()) return@forEach
             actualWh += (start.percent - end.percent) / 100.0 * capacity
@@ -154,7 +173,7 @@ object BatteryTracker {
         val percentNow = (latest.percent - usedPercent).coerceIn(0.0, 100.0).toFloat()
         val whPerKm = calibration.whPerKm ?: personalModelWhPerKm(rides, calibration.factor)
         val rangeKm = (percentNow / 100 * capacityWh(context) / whPerKm).toFloat()
-        return BatteryEstimate(percentNow, rangeKm, whPerKm.toFloat(), calibration.cycles, latest)
+        return BatteryEstimate(percentNow, rangeKm, whPerKm.toFloat(), calibration.cycles, latest, calibration.factor)
     }
 
     private fun personalModelWhPerKm(rides: List<RideRecord>, factor: Double): Double {

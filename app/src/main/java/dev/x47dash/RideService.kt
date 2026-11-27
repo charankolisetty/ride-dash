@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.tts.TextToSpeech
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan
@@ -62,6 +63,9 @@ class RideService : Service(), LocationListener, SensorEventListener {
         private const val GPS_LEAN_AGREEMENT_DEGREES = 15f
         private const val GPS_LEAN_FRESH_NANOS = 2_000_000_000L
         private const val MAX_FIX_GAP_MILLIS = 5_000L
+        private const val ENERGY_SMOOTHING_FIXES = 5
+        private const val TRIP_CHECK_INTERVAL_MILLIS = 10_000L
+        private const val PACE_KNOWN_AFTER_METERS = 3_000.0
 
         fun send(context: Context, action: String) {
             context.startForegroundService(Intent(context, RideService::class.java).setAction(action))
@@ -97,6 +101,13 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private val samples = mutableListOf<SpeedSample>()
     private var lastMotionNanos = 0L
     private var lastMovingCheckNanos = 0L
+    private val recentSpeedsKmh = ArrayDeque<Float>()
+    private var lastEnergyKmh: Double? = null
+    private var lastEnergyNanos = 0L
+    private var tripBaselineKm = 0.0
+    private var lastTripCheckMillis = 0L
+    private var speech: TextToSpeech? = null
+    private var speechReady = false
 
     private val stopAfterUnplug = Runnable { stopRide() }
 
@@ -120,6 +131,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
             NotificationChannel(CHANNEL_ID, "Ride", NotificationManager.IMPORTANCE_LOW)
         )
         startForeground(NOTIFICATION_ID, buildNotification())
+        speech = TextToSpeech(this) { status -> speechReady = status == TextToSpeech.SUCCESS }
         registerReceiver(powerReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -139,6 +151,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
     override fun onDestroy() {
         stopRide()
         toneGenerator.release()
+        speech?.shutdown()
         unregisterReceiver(powerReceiver)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -175,6 +188,17 @@ class RideService : Service(), LocationListener, SensorEventListener {
         samples.clear()
         lastMotionNanos = SystemClock.elapsedRealtimeNanos()
         lastMovingCheckNanos = 0L
+        recentSpeedsKmh.clear()
+        lastEnergyKmh = null
+        lastTripCheckMillis = 0L
+        val savedRides = RideStore.loadAll(this)
+        RideHub.batteryAnchor.value = BatteryTracker.estimate(this, savedRides)?.let { estimate ->
+            BatteryAnchor(estimate.percentNow, 0.0, estimate.factor)
+        }
+        tripBaselineKm = Prefs.tripPlan(this)?.let { plan ->
+            savedRides.filter { ride -> ride.startedAtMillis >= plan.startedAtMillis }.sumOf { ride -> ride.distanceMeters } / 1000
+        } ?: 0.0
+        RideHub.tripStatus.value = null
         RideHub.ride.value = RideState(isRiding = true, startedAtMillis = System.currentTimeMillis())
         locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, this, Looper.getMainLooper())
         listOf(Sensor.TYPE_GRAVITY, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_LINEAR_ACCELERATION).forEach { type ->
@@ -213,6 +237,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
             RideHub.finishedRide.value = record
         }
         RideHub.ride.value = RideState()
+        RideHub.tripStatus.value = null
         rideStartedByCharger = false
         updateNotification()
         if (!Prefs.autoStart(this)) stopSelf()
@@ -234,6 +259,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
 
         val state = RideHub.ride.value
         samples.add(SpeedSample((System.currentTimeMillis() - state.startedAtMillis) / 1000f, speedKmh, state.leanDegrees))
+        val modelWhSoFar = state.modelWhSoFar + energyStepWh(speedKmh, fixNanos)
         val sinceLastFixMillis = if (lastMovingCheckNanos == 0L) 0L else (fixNanos - lastMovingCheckNanos) / 1_000_000
         lastMovingCheckNanos = fixNanos
         val movingMillis = state.movingMillis +
@@ -257,6 +283,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         }
         RideHub.ride.value = state.copy(
             movingMillis = movingMillis,
+            modelWhSoFar = modelWhSoFar,
             maxAccelerationG = max(state.maxAccelerationG, latestLongitudinalG),
             maxBrakingG = max(state.maxBrakingG, -latestLongitudinalG),
             hasGpsFix = true,
@@ -267,10 +294,60 @@ class RideService : Service(), LocationListener, SensorEventListener {
             altitudeMeters = if (location.hasAltitude()) location.altitude else state.altitudeMeters,
         )
         val nowMillis = SystemClock.elapsedRealtime()
+        if (nowMillis - lastTripCheckMillis > TRIP_CHECK_INTERVAL_MILLIS) {
+            lastTripCheckMillis = nowMillis
+            updateTripStatus(RideHub.ride.value)
+        }
         if (nowMillis - lastNotificationMillis > NOTIFICATION_INTERVAL_MILLIS) {
             lastNotificationMillis = nowMillis
             updateNotification()
         }
+    }
+
+    // Same model as saved rides use, counted live; speeds are averaged over a few fixes so GPS jitter is not read as acceleration.
+    private fun energyStepWh(speedKmh: Float, fixNanos: Long): Double {
+        recentSpeedsKmh.addLast(speedKmh)
+        if (recentSpeedsKmh.size > ENERGY_SMOOTHING_FIXES) recentSpeedsKmh.removeFirst()
+        val smoothedKmh = recentSpeedsKmh.average()
+        val previousKmh = lastEnergyKmh
+        val seconds = (fixNanos - lastEnergyNanos) / 1_000_000_000.0
+        lastEnergyKmh = smoothedKmh
+        lastEnergyNanos = fixNanos
+        if (previousKmh == null) return 0.0
+        return BatteryTracker.stepJoules(previousKmh, smoothedKmh, seconds.coerceIn(0.0, 5.0)) / 3600
+    }
+
+    private fun updateTripStatus(state: RideState) {
+        val plan = Prefs.tripPlan(this)
+        val anchor = RideHub.batteryAnchor.value
+        if (plan == null || anchor == null) {
+            RideHub.tripStatus.value = null
+            return
+        }
+        val capacityWh = BatteryTracker.capacityWh(this)
+        val movingHours = state.movingMillis / 3_600_000.0
+        val paceKmh = if (state.distanceMeters > PACE_KNOWN_AFTER_METERS && movingHours > 0) {
+            (state.distanceMeters / 1000 / movingHours).coerceIn(30.0, 110.0)
+        } else {
+            TripGuard.PLANNING_SPEED_KMH
+        }
+        val status = TripGuard.status(
+            plan = plan,
+            rodeKm = tripBaselineKm + state.distanceMeters / 1000,
+            batteryPercent = BatteryTracker.livePercent(anchor, state.modelWhSoFar, capacityWh).toDouble(),
+            paceKmh = paceKmh,
+            factor = anchor.factor,
+            capacityWh = capacityWh,
+        )
+        val previous = RideHub.tripStatus.value
+        RideHub.tripStatus.value = status
+        val worsened = if (previous == null) status.level != TripLevel.Comfortable else status.level > previous.level
+        if (worsened) announce(status.message)
+    }
+
+    private fun announce(message: String) {
+        toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP2, 400)
+        if (speechReady) speech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "trip")
     }
 
     private fun checkSpeedAlert(speedKmh: Float) {

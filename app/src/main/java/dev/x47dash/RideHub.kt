@@ -15,6 +15,7 @@ data class RideState(
     val isRiding: Boolean = false,
     val startedAtMillis: Long = 0L,
     val movingMillis: Long = 0L,
+    val modelWhSoFar: Double = 0.0,
     val hasGpsFix: Boolean = false,
     val speedKmh: Float = 0f,
     val topSpeedKmh: Float = 0f,
@@ -43,6 +44,8 @@ object RideHub {
     val callerName = MutableStateFlow<String?>(null)
     val finishedRide = MutableStateFlow<RideRecord?>(null)
     val bikeAlert = MutableStateFlow<BikeAlert?>(null)
+    val batteryAnchor = MutableStateFlow<BatteryAnchor?>(null)
+    val tripStatus = MutableStateFlow<TripStatus?>(null)
 
     @Volatile
     var mediaController: MediaController? = null
@@ -58,6 +61,36 @@ object Prefs {
     fun autoStart(context: Context) = store(context).getBoolean("auto_start", true)
 
     fun setAutoStart(context: Context, enabled: Boolean) = store(context).edit().putBoolean("auto_start", enabled).apply()
+
+    private const val TRIP_EXPIRY_MILLIS = 3 * 24 * 3_600_000L
+
+    fun tripPlan(context: Context): TripPlan? = runCatching {
+        val json = org.json.JSONObject(store(context).getString("trip_plan", null) ?: return null)
+        TripPlan(
+            oneWayKm = json.getDouble("oneWayKm").toFloat(),
+            returnTrip = json.getBoolean("returnTrip"),
+            reservePercent = json.getInt("reservePercent"),
+            startedAtMillis = json.getLong("startedAtMillis"),
+        ).takeIf { plan -> System.currentTimeMillis() - plan.startedAtMillis < TRIP_EXPIRY_MILLIS }
+    }.getOrNull()
+
+    fun setTripPlan(context: Context, plan: TripPlan?) {
+        val editor = store(context).edit()
+        if (plan == null) {
+            editor.remove("trip_plan")
+        } else {
+            editor.putString(
+                "trip_plan",
+                org.json.JSONObject()
+                    .put("oneWayKm", plan.oneWayKm.toDouble())
+                    .put("returnTrip", plan.returnTrip)
+                    .put("reservePercent", plan.reservePercent)
+                    .put("startedAtMillis", plan.startedAtMillis)
+                    .toString()
+            )
+        }
+        editor.apply()
+    }
 
     fun batteryKwh(context: Context) = store(context).getFloat("battery_kwh", 11f).toDouble()
 

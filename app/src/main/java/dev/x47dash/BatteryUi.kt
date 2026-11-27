@@ -36,10 +36,14 @@ import kotlin.math.roundToInt
 private val TABLE_SPEEDS = listOf(40, 50, 60, 70, 80, 100)
 
 @Composable
-fun LogBatteryDialog(onDismiss: () -> Unit, onSave: (percent: Int, justCharged: Boolean, missedRide: Boolean) -> Unit) {
+fun LogBatteryDialog(
+    onDismiss: () -> Unit,
+    startsAsCharged: Boolean = true,
+    onSave: (percent: Int, justCharged: Boolean, missedRide: Boolean) -> Unit,
+) {
     val accent = LocalAccent.current
     var text by remember { mutableStateOf("") }
-    var justCharged by remember { mutableStateOf(true) }
+    var justCharged by remember { mutableStateOf(startsAsCharged) }
     var missedRide by remember { mutableStateOf(false) }
     val percent = text.toIntOrNull()?.takeIf { value -> value in 0..100 }
 
