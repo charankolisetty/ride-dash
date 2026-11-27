@@ -36,7 +36,7 @@ private const val NIGHT_ENTER_LUX = 10f
 private const val NIGHT_EXIT_LUX = 40f
 private const val NIGHT_BRIGHTNESS = 0.12f
 
-enum class Screen { Dash, Rides, Settings }
+enum class Screen { Dash, Rides, Settings, Charging }
 
 @Composable
 fun DashApp(activity: MainActivity) {
@@ -74,8 +74,10 @@ fun DashApp(activity: MainActivity) {
                             activity = activity,
                             onOpenRides = { screen = Screen.Rides },
                             onOpenSettings = { screen = Screen.Settings },
+                            onOpenCharging = { screen = Screen.Charging },
                         )
                         Screen.Rides -> RidesScreen(onBack = { screen = Screen.Dash })
+                        Screen.Charging -> ChargingScreen(activity, onBack = { screen = Screen.Dash })
                         Screen.Settings -> SettingsScreen(
                             activity = activity,
                             accentIndex = accentIndex,

@@ -147,7 +147,7 @@ private val SPEED_ALERT_OPTIONS = listOf(0, 60, 80, 100, 120)
 private val BATTERY_SIZES_KWH = listOf(7.1f, 7.5f, 10.3f, 11f)
 
 @Composable
-private fun <Option> OptionPills(
+fun <Option> OptionPills(
     options: List<Option>,
     selected: Option,
     label: (Option) -> String,
@@ -173,7 +173,7 @@ private fun <Option> OptionPills(
 }
 
 @Composable
-private fun SectionTitle(title: String) {
+fun SectionTitle(title: String) {
     Text(title, color = Palette.Paper, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
 }
 

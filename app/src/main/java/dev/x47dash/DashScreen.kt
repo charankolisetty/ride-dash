@@ -92,7 +92,7 @@ private const val EMPTY_VALUE = "—"
 private val COMPASS_POINTS = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 @Composable
-fun DashScreen(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
+fun DashScreen(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit, onOpenCharging: () -> Unit) {
     val ride by RideHub.ride.collectAsState()
     val callerName by RideHub.callerName.collectAsState()
     Box(Modifier.fillMaxSize()) {
@@ -101,7 +101,7 @@ fun DashScreen(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: 
         when {
             ride.isRiding -> RideView(activity, ride)
             summary != null -> RideSummary(activity, summary, onDone = { RideHub.finishedRide.value = null })
-            else -> GarageView(activity, onOpenRides, onOpenSettings)
+            else -> GarageView(activity, onOpenRides, onOpenSettings, onOpenCharging)
         }
         val bikeAlert by RideHub.bikeAlert.collectAsState()
         val caller = callerName
@@ -612,7 +612,7 @@ private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> 
 private data class Readiness(val label: String, val ready: Boolean)
 
 @Composable
-private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
+private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit, onOpenCharging: () -> Unit) {
     val nowMillis = rememberNow()
     val rides = remember { RideStore.loadAll(activity) }
     val lastRide = rides.firstOrNull()
@@ -671,8 +671,11 @@ private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSe
                     batteryVersion++
                 })
             }
-        } else {
-            ActionPill("Plan trip", { showPlanTrip = true })
+            Spacer(Modifier.height(10.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (tripStatus == null) ActionPill("Plan trip", { showPlanTrip = true })
+            ActionPill("Charging", onOpenCharging)
         }
     }
     val readiness = remember(refreshKey) {
