@@ -74,7 +74,7 @@ fun HomeView(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (Ri
         BikeAlertStore.loadAll(activity).firstOrNull()?.takeIf { alert -> System.currentTimeMillis() - alert.atMillis < RECENT_ALERT_MILLIS }
     }
     var batteryVersion by remember { mutableIntStateOf(0) }
-    var showLogBattery by remember { mutableStateOf(false) }
+    var showLogBattery by remember { mutableStateOf(DevLaunch.open(activity.intent) == "log") }
     val battery = remember(rides, batteryVersion) { BatteryTracker.estimate(activity, rides) }
     if (showLogBattery) {
         LogBatteryDialog(onDismiss = { showLogBattery = false }) { readings ->
@@ -83,7 +83,7 @@ fun HomeView(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (Ri
             batteryVersion++
         }
     }
-    var showPlanTrip by remember { mutableStateOf(false) }
+    var showPlanTrip by remember { mutableStateOf(DevLaunch.open(activity.intent) == "trip") }
     val tripPlan = remember(refreshKey, batteryVersion) { Prefs.tripPlan(activity) }
     val capacityWh = remember { BatteryTracker.capacityWh(activity) }
     val tripStatus = remember(tripPlan, battery) {
@@ -257,7 +257,12 @@ private fun LastRideBlock(ride: RideRecord, onOpen: () -> Unit) {
         Row(Modifier.fillMaxWidth()) {
             Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f), valueSize = 24.sp)
             Stat("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h", Modifier.weight(1.2f), valueSize = 24.sp)
-            Stat("Max lean", "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 24.sp)
+            val minutes = ride.durationMillis / 60_000
+            if (ride.phoneInHolder) {
+                Stat("Max lean", "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 24.sp)
+            } else {
+                Stat("Time", "$minutes", "min", Modifier.weight(1f), valueSize = 24.sp)
+            }
         }
         if (ride.route.size >= 2) {
             Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(16.dp)).background(Palette.Void.copy(alpha = 0.45f))) {

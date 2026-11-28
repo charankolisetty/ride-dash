@@ -35,7 +35,7 @@ data class Charger(val name: String, val minutesFor20To80: Int, val note: String
 val CHARGERS = listOf(
     Charger("Boost", 120, "Your Recon+ charging at 3.2 kW, with the boost charger and the bike's own charger together."),
     Charger("Supernova 6 kW", 120, "A rough guess. The station and the bike set the real speed.", isEstimate = true),
-    Charger("Supernova Plus 12 kW", 60, "Fast DC charging at Ultraviolette stations."),
+    Charger("Supernova 12 kW", 60, "Fast DC charging at Ultraviolette stations."),
 )
 
 object ChargeMath {

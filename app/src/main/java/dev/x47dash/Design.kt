@@ -234,17 +234,18 @@ fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, 
     val context = LocalContext.current
     val online = remember { hasInternet(context) }
     var fullScreen by remember { mutableStateOf(false) }
-    val shapeRatio = remember(route) { routeAspectRatio(route) }
-    val sized = when {
-        height == null -> modifier
-        online -> modifier.height(height)
-        else -> modifier.heightIn(max = height).aspectRatio(shapeRatio)
-    }
-    Box(sized.clip(RoundedCornerShape(20.dp))) {
+    val sized = if (height == null) modifier else modifier.height(height)
+    Box(sized.clip(RoundedCornerShape(20.dp)).background(Palette.Graphite)) {
         if (online) {
             RouteMap(route, Modifier.fillMaxSize(), interactive = false)
         } else {
-            BasicRouteTrace(route, Modifier.fillMaxSize().background(Palette.Void.copy(alpha = 0.45f)).padding(12.dp))
+            BasicRouteTrace(route, Modifier.fillMaxSize().padding(20.dp))
+            Text(
+                "Offline, route shape only",
+                color = Palette.Fog,
+                fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 8.dp),
+            )
         }
         if (expandable) {
             Box(Modifier.matchParentSize().clickable(onClickLabel = "Open map full screen") { fullScreen = true })
@@ -275,15 +276,6 @@ fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, 
             }
         }
     }
-}
-
-private fun routeAspectRatio(route: List<RoutePoint>): Float {
-    val minLatitude = route.minOf { point -> point.latitude }
-    val maxLatitude = route.maxOf { point -> point.latitude }
-    val longitudeScale = cos(Math.toRadians((minLatitude + maxLatitude) / 2))
-    val spanX = (route.maxOf { point -> point.longitude } - route.minOf { point -> point.longitude }) * longitudeScale
-    val spanY = maxLatitude - minLatitude
-    return if (spanY <= 0.0) 3f else (spanX / spanY).toFloat().coerceIn(1.2f, 3f)
 }
 
 private fun hasInternet(context: Context): Boolean {

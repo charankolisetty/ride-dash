@@ -148,8 +148,8 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                     verticalArrangement = Arrangement.SpaceEvenly,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.62f))
-                    LeanGauge(ride)
+                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.55f))
+                    LeanGauge(ride, Modifier.fillMaxWidth(0.75f))
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                     TurnPanel(nextTurn, activity::openMaps)

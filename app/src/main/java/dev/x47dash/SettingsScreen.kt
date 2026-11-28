@@ -8,6 +8,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -167,6 +169,7 @@ fun SettingsScreen(
 
 private val SPEED_ALERT_OPTIONS = listOf(0, 60, 80, 100, 120)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <Option> OptionPills(
     options: List<Option>,
@@ -175,17 +178,18 @@ fun <Option> OptionPills(
     onSelect: (Option) -> Unit,
 ) {
     val accent = LocalAccent.current
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val shape = RoundedCornerShape(22.dp)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         options.forEach { option ->
             val isSelected = option == selected
             Text(
                 label(option),
                 color = if (isSelected) Palette.Void else Palette.Paper,
                 fontSize = 16.sp,
-                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(22.dp))
-                    .then(if (isSelected) Modifier.background(accent.brush()) else Modifier.background(Palette.Graphite))
+                    .clip(shape)
+                    .then(if (isSelected) Modifier.background(accent.brush()) else Modifier.background(Palette.Raised).border(1.dp, Palette.Edge, shape))
                     .clickable { onSelect(option) }
                     .padding(horizontal = 18.dp, vertical = 12.dp),
             )

@@ -18,6 +18,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,7 +76,19 @@ fun DashApp(activity: MainActivity) {
     var accentIndex by remember { mutableIntStateOf(Prefs.accentIndex(activity).coerceIn(ACCENTS.indices)) }
     // ponytail: "tab" launch extra lets adb open a tab for screenshots, since MIUI blocks injected taps.
     var tab by remember { mutableStateOf(Tab.entries.firstOrNull { entry -> entry.name == activity.intent.getStringExtra("tab") } ?: Tab.Home) }
-    var pushed by remember { mutableStateOf<Pushed?>(null) }
+    var pushed by remember {
+        mutableStateOf(
+            when (DevLaunch.open(activity.intent)) {
+                "settings" -> Pushed.Settings
+                "charging" -> Pushed.Charging
+                "ride" -> RideStore.loadAll(activity).firstOrNull()?.let { record -> Pushed.Ride(record) }
+                else -> null
+            }
+        )
+    }
+    LaunchedEffect(Unit) {
+        if (DevLaunch.open(activity.intent) == "summary") RideHub.finishedRide.value = RideStore.loadAll(activity).firstOrNull()
+    }
     val ride by RideHub.ride.collectAsState()
     val finishedRide by RideHub.finishedRide.collectAsState()
     val isNight = rememberIsNight()
@@ -125,8 +143,8 @@ fun DashApp(activity: MainActivity) {
                                 pushed = null
                             },
                         )
-                        else -> Column(Modifier.fillMaxSize()) {
-                            Box(Modifier.weight(1f)) {
+                        else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val tabContent = @Composable {
                                 when (tab) {
                                     Tab.Home -> DashScreen(
                                         activity,
@@ -138,13 +156,48 @@ fun DashApp(activity: MainActivity) {
                                     Tab.Battery -> BatteryScreen(activity, onOpenCharging = { pushed = Pushed.Charging })
                                 }
                             }
-                            BottomTabs(tab) { chosen -> tab = chosen }
+                            // Sideways, a bottom bar would take a fifth of the height, so the tabs move to a rail on the left.
+                            if (maxWidth > maxHeight * 1.3f) {
+                                Row(Modifier.fillMaxSize()) {
+                                    SideTabs(tab) { chosen -> tab = chosen }
+                                    Box(Modifier.weight(1f)) { tabContent() }
+                                }
+                            } else {
+                                Column(Modifier.fillMaxSize()) {
+                                    Box(Modifier.weight(1f)) { tabContent() }
+                                    BottomTabs(tab) { chosen -> tab = chosen }
+                                }
+                            }
                         }
                     }
                     TopBanners(Modifier.align(Alignment.TopCenter).padding(16.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SideTabs(selected: Tab, onSelect: (Tab) -> Unit) {
+    val accent = LocalAccent.current
+    NavigationRail(containerColor = Palette.Graphite) {
+        Spacer(Modifier.weight(1f))
+        Tab.entries.forEach { tab ->
+            NavigationRailItem(
+                selected = tab == selected,
+                onClick = { onSelect(tab) },
+                icon = { Icon(tab.icon, contentDescription = null) },
+                label = { Text(tab.label) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = Palette.Void,
+                    selectedTextColor = Palette.Paper,
+                    indicatorColor = accent.end,
+                    unselectedIconColor = Palette.Fog,
+                    unselectedTextColor = Palette.Fog,
+                ),
+            )
+        }
+        Spacer(Modifier.weight(1f))
     }
 }
 

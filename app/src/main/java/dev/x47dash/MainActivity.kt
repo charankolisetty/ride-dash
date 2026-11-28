@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         applyOrientation()
+        if (intent.getStringExtra("orientation") == "landscape") requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        if (DevLaunch.open(intent) == "riding" && !RideHub.ride.value.isRiding) RideHub.ride.value = DevLaunch.sampleRide(System.currentTimeMillis())
         reconnectMapsLink()
         if (Prefs.autoStart(this)) RideService.send(this, RideService.ACTION_STANDBY)
         setContent { DashApp(this) }

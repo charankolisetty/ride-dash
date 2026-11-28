@@ -113,7 +113,7 @@ private fun RideRow(ride: RideRecord, onClick: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 MiniFact(Icons.Filled.Timer, "${ride.durationMillis / 60_000} min")
                 MiniFact(Icons.Filled.Speed, "${ride.topSpeedKmh.roundToInt()} km/h")
-                MiniFact(Icons.Filled.Rotate90DegreesCcw, "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°")
+                if (ride.phoneInHolder) MiniFact(Icons.Filled.Rotate90DegreesCcw, "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°")
             }
         }
     }

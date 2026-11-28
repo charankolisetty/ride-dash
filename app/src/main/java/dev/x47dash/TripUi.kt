@@ -76,7 +76,7 @@ fun TripPlanDialog(
                     colors = fieldColors,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionPill("There and back", { returnTrip = true }, Modifier.weight(1f), if (returnTrip) PillStyle.Accent else PillStyle.Plain)
+                    ActionPill("Return trip", { returnTrip = true }, Modifier.weight(1f), if (returnTrip) PillStyle.Accent else PillStyle.Plain)
                     ActionPill("One way", { returnTrip = false }, Modifier.weight(1f), if (!returnTrip) PillStyle.Accent else PillStyle.Plain)
                 }
                 Text("Keep in reserve", color = Palette.Fog, fontSize = 13.sp)
