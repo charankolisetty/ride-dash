@@ -46,6 +46,7 @@ import java.util.Calendar
 import kotlin.math.roundToInt
 
 private const val ALERTS_SHOWN_COLLAPSED = 3
+private const val NEEDS_HOLDER = "Counted from rides with the phone in a holder"
 
 @Composable
 fun RidesListScreen(onOpenRide: (RideRecord) -> Unit) {
@@ -203,20 +204,21 @@ private fun BestsSection(bests: PersonalBests) {
         BestRow(Icons.Filled.Speed, "Top speed", bests.topSpeed, "km/h") { value -> "${value.roundToInt()}" }
         BestRow(Icons.Filled.Timer, "0 to 60", bests.zeroTo60, "s") { value -> "%.1f".format(value) }
         BestRow(Icons.Filled.Timer, "0 to 100", bests.zeroTo100, "s") { value -> "%.1f".format(value) }
-        BestRow(Icons.Filled.Rotate90DegreesCcw, "Max lean", bests.maxLean, null) { value -> "${value.roundToInt()}°" }
+        BestRow(Icons.Filled.Rotate90DegreesCcw, "Max lean", bests.maxLean, null, NEEDS_HOLDER) { value -> "${value.roundToInt()}°" }
         BestRow(Icons.Filled.OpenWith, "Hardest braking", bests.maxBrakingG, "G") { value -> "%.2f".format(value) }
-        BestRow(Icons.Filled.OpenWith, "Max cornering", bests.maxCorneringG, "G") { value -> "%.2f".format(value) }
+        BestRow(Icons.Filled.OpenWith, "Max cornering", bests.maxCorneringG, "G", NEEDS_HOLDER) { value -> "%.2f".format(value) }
     }
 }
 
 @Composable
-private fun BestRow(icon: ImageVector, label: String, best: Best?, unit: String?, format: (Float) -> String) {
+private fun BestRow(icon: ImageVector, label: String, best: Best?, unit: String?, emptyText: String? = null, format: (Float) -> String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconBadge(icon, diameter = 32)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(label, color = Palette.Paper, fontSize = 15.sp)
             if (best != null) Text(formatTime("d MMM yyyy", best.ride.startedAtMillis), color = Palette.Fog, fontSize = 12.sp)
+            else if (emptyText != null) Text(emptyText, color = Palette.Fog, fontSize = 12.sp)
         }
         if (best != null) {
             Text(format(best.value), style = numberStyle(24.sp))

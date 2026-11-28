@@ -40,6 +40,7 @@ import kotlin.math.roundToInt
 
 private const val PLAUSIBLE_LEAN_DEGREES = 55f
 private const val PLAUSIBLE_G_FORCE = 1.5f
+private const val NOT_IN_HOLDER = "The phone was not in a holder, so lean is rough and is left out of your bests."
 
 /**
  * One ride, grouped by what each number is about. [onDone] makes it the summary shown right after a ride;
@@ -112,10 +113,16 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
                     Triple("Max right", "${ride.maxLeanRight.roundToInt()}°", null),
                 ),
             )
+            if (!ride.phoneInHolder) Text(NOT_IN_HOLDER, color = Palette.Fog, fontSize = 13.sp)
         }
         Section("Forces", Icons.Filled.OpenWith) {
             StatGrid(gForceStats(ride))
-            Text("1 G is the pull of gravity. Hard braking on a street bike is around 0.8 G.", color = Palette.Fog, fontSize = 13.sp)
+            Text(
+                if (ride.phoneInHolder) "1 G is the pull of gravity. Hard braking on a street bike is around 0.8 G."
+                else "Accelerating and braking come from GPS speed, so they hold without a holder. Cornering is rough, as the phone was loose.",
+                color = Palette.Fog,
+                fontSize = 13.sp,
+            )
         }
         Section("Battery", Icons.Filled.BatteryChargingFull) {
             StatGrid(

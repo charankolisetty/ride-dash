@@ -92,6 +92,10 @@ object Prefs {
         editor.apply()
     }
 
+    fun phoneInHolder(context: Context) = store(context).getBoolean("phone_in_holder", false)
+
+    fun setPhoneInHolder(context: Context, inHolder: Boolean) = store(context).edit().putBoolean("phone_in_holder", inHolder).apply()
+
     fun tripResetAtMillis(context: Context) = store(context).getLong("trip_reset_at", 0L)
 
     fun resetTrip(context: Context) = store(context).edit().putLong("trip_reset_at", System.currentTimeMillis()).apply()

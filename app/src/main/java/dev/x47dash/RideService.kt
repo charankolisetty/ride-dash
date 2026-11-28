@@ -62,6 +62,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         private const val HANDLING_HOLD_NANOS = 1_500_000_000L
         private const val GPS_LEAN_AGREEMENT_DEGREES = 15f
         private const val GPS_LEAN_FRESH_NANOS = 2_000_000_000L
+        private const val GPS_FIX_FRESH_NANOS = 2_000_000_000L
         private const val MAX_FIX_GAP_MILLIS = 5_000L
         private const val ENERGY_SMOOTHING_FIXES = 5
         private const val TRIP_CHECK_INTERVAL_MILLIS = 10_000L
@@ -90,6 +91,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private var previousBearingNanos = 0L
     private var gpsLeanDegrees: Float? = null
     private var gpsLeanNanos = 0L
+    private var lastFixNanos = 0L
     private var lastPublishNanos = 0L
     private var lastNotificationMillis = 0L
     private var rideStartedByCharger = false
@@ -232,6 +234,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
                 route = route.toList(),
                 movingMillis = state.movingMillis,
                 samples = samples.toList(),
+                phoneInHolder = Prefs.phoneInHolder(this),
             )
             RideStore.save(this, record)
             RideHub.finishedRide.value = record
@@ -250,6 +253,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         val speedKmh = speedGate.filter(rawKmh, accuracyKmh, isStationary())
         speedMps = speedKmh / 3.6f
         val fixNanos = location.elapsedRealtimeNanos
+        lastFixNanos = fixNanos
         launchDetector.onFix(fixNanos, speedKmh).forEach { (target, seconds) -> recordLaunch(target, seconds) }
         longitudinalMeter.onFix(fixNanos, speedKmh)?.let { force ->
             if (abs(force) <= MAX_PLAUSIBLE_LONGITUDINAL_G) latestLongitudinalG = force
@@ -434,19 +438,21 @@ class RideService : Service(), LocationListener, SensorEventListener {
 
     private fun updateLean(rotationRates: FloatArray, timestampNanos: Long) {
         val yawRate = dot(rotationRates, upUnitVector())
+        // Without a fresh GPS fix the last speed is stale; in a dropout while braking it turned a slow turn into 51 degrees.
+        val freshSpeedMps = if (timestampNanos - lastFixNanos < GPS_FIX_FRESH_NANOS) speedMps else 0f
         // Spin around any other axis means the phone is moving on its own (pocket, hand, loose mount), not the bike turning.
         val offAxisRate = sqrt(max(0f, dot(rotationRates, rotationRates) - yawRate * yawRate))
         if (offAxisRate > HANDLING_RATE_RAD) handlingUntilNanos = timestampNanos + HANDLING_HOLD_NANOS
         // In a balanced turn sin(lean) = speed x yaw rate / g. The accelerometer alone reads near zero in a steady corner.
-        val target = if (speedMps < MIN_LEAN_SPEED_MPS) {
+        val target = if (freshSpeedMps < MIN_LEAN_SPEED_MPS) {
             0f
         } else {
-            Math.toDegrees(asin((speedMps * yawRate / GRAVITY).coerceIn(-1f, 1f)).toDouble()).toFloat()
+            Math.toDegrees(asin((freshSpeedMps * yawRate / GRAVITY).coerceIn(-1f, 1f)).toDouble()).toFloat()
                 .coerceIn(-MAX_PLAUSIBLE_LEAN, MAX_PLAUSIBLE_LEAN)
         }
         smoothedLean += (target - smoothedLean) * 0.06f
         // The same balance gives the sideways pull of a corner: speed x yaw rate, in G.
-        val corneringG = if (speedMps < MIN_LEAN_SPEED_MPS) 0f else abs(speedMps * yawRate / GRAVITY).coerceAtMost(MAX_PLAUSIBLE_G)
+        val corneringG = if (freshSpeedMps < MIN_LEAN_SPEED_MPS) 0f else abs(freshSpeedMps * yawRate / GRAVITY).coerceAtMost(MAX_PLAUSIBLE_G)
         smoothedCorneringG += (corneringG - smoothedCorneringG) * 0.06f
     }
 
@@ -457,7 +463,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         if (!state.isRiding) return
         val steady = nowNanos > handlingUntilNanos
         val gpsLean = gpsLeanDegrees?.takeIf { nowNanos - gpsLeanNanos < GPS_LEAN_FRESH_NANOS }
-        val leanConfirmed = steady && (gpsLean == null || abs(smoothedLean - gpsLean) < GPS_LEAN_AGREEMENT_DEGREES)
+        val leanConfirmed = steady && gpsLean != null && abs(smoothedLean - gpsLean) < GPS_LEAN_AGREEMENT_DEGREES
         val countsForMax = state.speedKmh > MAX_COUNTED_SPEED_KMH && leanConfirmed
         val combinedG = sqrt(latestLongitudinalG * latestLongitudinalG + smoothedCorneringG * smoothedCorneringG)
         RideHub.ride.value = state.copy(

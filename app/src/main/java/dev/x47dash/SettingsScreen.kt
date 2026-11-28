@@ -58,6 +58,7 @@ fun SettingsScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
     var autoStart by remember { mutableStateOf(Prefs.autoStart(activity)) }
+    var phoneInHolder by remember { mutableStateOf(Prefs.phoneInHolder(activity)) }
     var orientation by remember { mutableStateOf(Prefs.orientation(activity)) }
     var speedAlertKmh by remember { mutableIntStateOf(Prefs.speedAlertKmh(activity)) }
     val checks = remember(refreshKey) { setupChecks(activity) }
@@ -119,6 +120,35 @@ fun SettingsScreen(
                     autoStart = enabled
                     Prefs.setAutoStart(activity, enabled)
                     RideService.send(activity, if (enabled) RideService.ACTION_STANDBY else RideService.ACTION_SHUTDOWN)
+                },
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = accent.start,
+                    checkedThumbColor = Palette.Paper,
+                    uncheckedTrackColor = Palette.GraphiteLine,
+                    uncheckedThumbColor = Palette.Fog,
+                    uncheckedBorderColor = Color.Transparent,
+                ),
+            )
+        }
+
+        SectionTitle("Phone")
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Palette.Graphite).padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Phone in a holder", color = Palette.Paper, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "Lean and cornering G are only measured properly when the phone is fixed to the bike. Rides without a holder are left out of those bests.",
+                    color = Palette.Fog,
+                    fontSize = 13.sp,
+                )
+            }
+            Switch(
+                checked = phoneInHolder,
+                onCheckedChange = { inHolder ->
+                    phoneInHolder = inHolder
+                    Prefs.setPhoneInHolder(activity, inHolder)
                 },
                 colors = SwitchDefaults.colors(
                     checkedTrackColor = accent.start,

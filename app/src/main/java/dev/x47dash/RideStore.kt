@@ -32,6 +32,8 @@ data class RideRecord(
     val maxAccelerationG: Float? = null,
     val maxBrakingG: Float? = null,
     val maxCorneringG: Float? = null,
+    /** Lean and cornering G come from the phone's gyroscope, so they only mean something when it was held to the bike. */
+    val phoneInHolder: Boolean = false,
 ) {
     val stillMillis get() = movingMillis?.let { moving -> (durationMillis - moving).coerceAtLeast(0) }
 }
@@ -64,6 +66,7 @@ object RideStore {
             .put("maxAccelerationG", record.maxAccelerationG?.toDouble() ?: JSONObject.NULL)
             .put("maxBrakingG", record.maxBrakingG?.toDouble() ?: JSONObject.NULL)
             .put("maxCorneringG", record.maxCorneringG?.toDouble() ?: JSONObject.NULL)
+            .put("phoneInHolder", record.phoneInHolder)
             .put("bestZeroTo60", record.bestZeroTo60?.toDouble() ?: JSONObject.NULL)
             .put("bestZeroTo100", record.bestZeroTo100?.toDouble() ?: JSONObject.NULL)
             .put("route", route)
@@ -113,6 +116,7 @@ object RideStore {
             maxAccelerationG = optionalFloat("maxAccelerationG"),
             maxBrakingG = optionalFloat("maxBrakingG"),
             maxCorneringG = optionalFloat("maxCorneringG"),
+            phoneInHolder = json.optBoolean("phoneInHolder"),
         )
     }
 }

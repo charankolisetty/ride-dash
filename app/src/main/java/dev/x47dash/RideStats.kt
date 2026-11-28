@@ -62,10 +62,10 @@ object RideStats {
             zeroTo60 = lowest { ride -> ride.bestZeroTo60 },
             zeroTo100 = lowest { ride -> ride.bestZeroTo100 },
             maxLean = highest { ride ->
-                maxOf(ride.maxLeanLeft, ride.maxLeanRight).takeIf { lean -> lean in 0.5f..PLAUSIBLE_LEAN_DEGREES }
+                maxOf(ride.maxLeanLeft, ride.maxLeanRight).takeIf { lean -> ride.phoneInHolder && lean in 0.5f..PLAUSIBLE_LEAN_DEGREES }
             },
             maxBrakingG = highest { ride -> ride.maxBrakingG?.takeIf { force -> force in 0.01f..PLAUSIBLE_G_FORCE } },
-            maxCorneringG = highest { ride -> ride.maxCorneringG?.takeIf { force -> force in 0.01f..PLAUSIBLE_G_FORCE } },
+            maxCorneringG = highest { ride -> ride.maxCorneringG?.takeIf { force -> ride.phoneInHolder && force in 0.01f..PLAUSIBLE_G_FORCE } },
         )
     }
 }
