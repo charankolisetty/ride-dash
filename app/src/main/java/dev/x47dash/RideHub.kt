@@ -92,10 +92,6 @@ object Prefs {
         editor.apply()
     }
 
-    fun batteryKwh(context: Context) = store(context).getFloat("battery_kwh", 11f).toDouble()
-
-    fun setBatteryKwh(context: Context, kwh: Float) = store(context).edit().putFloat("battery_kwh", kwh).apply()
-
     fun tripResetAtMillis(context: Context) = store(context).getLong("trip_reset_at", 0L)
 
     fun resetTrip(context: Context) = store(context).edit().putLong("trip_reset_at", System.currentTimeMillis()).apply()

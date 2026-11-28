@@ -8,8 +8,8 @@ import org.junit.Test
 
 class ChargeMathTest {
     @Test
-    fun portableTwentyToEightyMatchesPublishedFiveHours() {
-        assertEquals(300.0, ChargeMath.minutes(CHARGERS.first(), 20, 80), 0.01)
+    fun boostTwentyToEightyMatchesPublishedTwoHours() {
+        assertEquals(120.0, ChargeMath.minutes(CHARGERS.first(), 20, 80), 0.01)
     }
 
     @Test
@@ -26,7 +26,7 @@ class ChargeMathTest {
 
     @Test
     fun chargeCostUsesAddedEnergyTimesPrice() {
-        val charge = BatteryReading(0, 100, justCharged = true, missedRide = false, charger = "Portable", chargedFromPercent = 40, pricePerUnit = 10f)
+        val charge = BatteryReading(0, 100, justCharged = true, missedRide = false, charger = "Boost", chargedFromPercent = 40, pricePerUnit = 10f)
         assertEquals(66.0, charge.chargeCost(11_000.0)!!, 0.001)
         assertNull(charge.copy(pricePerUnit = null).chargeCost(11_000.0))
     }

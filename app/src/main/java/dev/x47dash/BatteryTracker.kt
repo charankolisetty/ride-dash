@@ -53,7 +53,11 @@ object BatteryTracker {
 
     private fun file(context: Context) = File(context.filesDir, "battery_log.json")
 
-    fun capacityWh(context: Context) = Prefs.batteryKwh(context) * 1000.0
+    // The X47 Recon+ pack. Ultraviolette quotes 10.3 kWh for both the Recon and the Recon+.
+    private const val RECON_PLUS_CAPACITY_WH = 10_300.0
+
+    @Suppress("UNUSED_PARAMETER")
+    fun capacityWh(context: Context) = RECON_PLUS_CAPACITY_WH
 
     fun readings(context: Context): List<BatteryReading> = runCatching {
         val array = JSONArray(file(context).readText())

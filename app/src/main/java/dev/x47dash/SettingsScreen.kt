@@ -60,7 +60,6 @@ fun SettingsScreen(
     var autoStart by remember { mutableStateOf(Prefs.autoStart(activity)) }
     var orientation by remember { mutableStateOf(Prefs.orientation(activity)) }
     var speedAlertKmh by remember { mutableIntStateOf(Prefs.speedAlertKmh(activity)) }
-    var batteryKwh by remember { mutableStateOf(Prefs.batteryKwh(activity).toFloat()) }
     val checks = remember(refreshKey) { setupChecks(activity) }
 
     Column(
@@ -101,13 +100,6 @@ fun SettingsScreen(
         }
         Text("Above this speed, in km/h, the ring turns red and a chime plays once.", color = Palette.Fog, fontSize = 14.sp)
 
-        SectionTitle("Battery size")
-        OptionPills(BATTERY_SIZES_KWH, batteryKwh, { kwh -> "${if (kwh % 1f == 0f) kwh.toInt() else kwh} kWh" }) { kwh ->
-            batteryKwh = kwh
-            Prefs.setBatteryKwh(activity, kwh)
-        }
-        Text("Used to turn battery % into energy. The X47 Recon has the 11 kWh pack.", color = Palette.Fog, fontSize = 14.sp)
-
         SectionTitle("Ride start")
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Palette.Graphite).padding(18.dp),
@@ -144,7 +136,6 @@ fun SettingsScreen(
 }
 
 private val SPEED_ALERT_OPTIONS = listOf(0, 60, 80, 100, 120)
-private val BATTERY_SIZES_KWH = listOf(7.1f, 7.5f, 10.3f, 11f)
 
 @Composable
 fun <Option> OptionPills(

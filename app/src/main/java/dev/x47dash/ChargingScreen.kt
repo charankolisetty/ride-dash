@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 /**
- * [minutesFor20To80] is Ultraviolette's published 20 to 80% time for the Recon, except where [isEstimate].
+ * [minutesFor20To80] is Ultraviolette's published 20 to 80% time for the Recon+, except where [isEstimate].
  * Supernova stations are not paid per unit, so they never ask for a price.
  */
 data class Charger(val name: String, val minutesFor20To80: Int, val note: String, val isEstimate: Boolean = false) {
@@ -33,9 +33,7 @@ data class Charger(val name: String, val minutesFor20To80: Int, val note: String
 }
 
 val CHARGERS = listOf(
-    Charger("Portable", 300, "The 1.3 kW charger that comes with the Recon."),
-    Charger("On board", 240, "1.6 kW. Only on some variants, so check your bike has it."),
-    Charger("Boost", 120, "3.2 kW parallel charging. Only on some variants."),
+    Charger("Boost", 120, "Your Recon+ charging at 3.2 kW, with the boost charger and the bike's own charger together."),
     Charger("Supernova 6 kW", 120, "A rough guess. The station and the bike set the real speed.", isEstimate = true),
     Charger("Supernova Plus 12 kW", 60, "Fast DC charging at Ultraviolette stations."),
 )
