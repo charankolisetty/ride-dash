@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
@@ -151,7 +152,13 @@ fun RoundIconButton(
 enum class PillStyle { Plain, Light, Accent, Danger }
 
 @Composable
-fun ActionPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, style: PillStyle = PillStyle.Plain) {
+fun ActionPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: PillStyle = PillStyle.Plain,
+    icon: ImageVector? = null,
+) {
     val accent = LocalAccent.current
     val shape = RoundedCornerShape(24.dp)
     // Plain and danger pills sit on both black screens and graphite cards, so they need their own lighter fill and an edge.
@@ -165,15 +172,20 @@ fun ActionPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
         PillStyle.Danger -> Palette.Signal
         PillStyle.Light, PillStyle.Accent -> Palette.Void
     }
-    Box(
+    Row(
         modifier
             .heightIn(min = 48.dp)
             .clip(shape)
             .then(background)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
         Text(label, color = textColor, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

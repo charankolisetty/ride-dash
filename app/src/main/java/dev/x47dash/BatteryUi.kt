@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EvStation
@@ -174,11 +175,9 @@ fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (estimate != null) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("~${estimate.percentNow.roundToInt()}", style = numberStyle(64.sp, FontWeight.Light))
-                    Text(" %", color = Palette.Fog, fontSize = 22.sp, modifier = Modifier.padding(bottom = 8.dp))
-                    Spacer(Modifier.weight(1f))
-                    Stat("Range", "~${estimate.rangeKm.roundToInt()}", "km", valueSize = 28.sp)
+                Row(Modifier.fillMaxWidth()) {
+                    Stat("Battery now", "~${estimate.percentNow.roundToInt()}", "%", Modifier.weight(1f), valueSize = 44.sp)
+                    Stat("Range", "~${estimate.rangeKm.roundToInt()}", "km", Modifier.weight(1f), valueSize = 44.sp)
                 }
                 BatteryBar(estimate.percentNow)
                 Text(
@@ -190,8 +189,8 @@ fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
                 Text("Log the battery % after your next charge to start estimates.", color = Palette.Fog, fontSize = 15.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionPill("Log battery", { showLog = true }, Modifier.weight(1f), PillStyle.Accent)
-                ActionPill("Charging calculator", onOpenCharging, Modifier.weight(1.3f))
+                ActionPill("Log battery", { showLog = true }, Modifier.weight(1f), PillStyle.Accent, Icons.Filled.Add)
+                ActionPill("Calculator", onOpenCharging, Modifier.weight(1f), icon = Icons.Filled.Calculate)
             }
         }
 

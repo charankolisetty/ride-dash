@@ -68,7 +68,8 @@ sealed interface Pushed {
 @Composable
 fun DashApp(activity: MainActivity) {
     var accentIndex by remember { mutableIntStateOf(Prefs.accentIndex(activity).coerceIn(ACCENTS.indices)) }
-    var tab by remember { mutableStateOf(Tab.Home) }
+    // ponytail: "tab" launch extra lets adb open a tab for screenshots, since MIUI blocks injected taps.
+    var tab by remember { mutableStateOf(Tab.entries.firstOrNull { entry -> entry.name == activity.intent.getStringExtra("tab") } ?: Tab.Home) }
     var pushed by remember { mutableStateOf<Pushed?>(null) }
     val ride by RideHub.ride.collectAsState()
     val finishedRide by RideHub.finishedRide.collectAsState()
