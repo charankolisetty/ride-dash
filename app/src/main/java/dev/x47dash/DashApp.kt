@@ -7,6 +7,21 @@ import android.hardware.SensorManager
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
@@ -36,13 +51,27 @@ private const val NIGHT_ENTER_LUX = 10f
 private const val NIGHT_EXIT_LUX = 40f
 private const val NIGHT_BRIGHTNESS = 0.12f
 
-enum class Screen { Dash, Rides, Settings, Charging }
+enum class Tab(val label: String, val icon: ImageVector) {
+    Home("Home", Icons.Filled.Home),
+    Rides("Rides", Icons.Filled.TwoWheeler),
+    Stats("Stats", Icons.Filled.BarChart),
+    Battery("Battery", Icons.Filled.BatteryChargingFull),
+}
+
+/** Screens opened on top of a tab, closed with back. */
+sealed interface Pushed {
+    data object Settings : Pushed
+    data object Charging : Pushed
+    data class Ride(val record: RideRecord) : Pushed
+}
 
 @Composable
 fun DashApp(activity: MainActivity) {
     var accentIndex by remember { mutableIntStateOf(Prefs.accentIndex(activity).coerceIn(ACCENTS.indices)) }
-    var screen by remember { mutableStateOf(Screen.Dash) }
+    var tab by remember { mutableStateOf(Tab.Home) }
+    var pushed by remember { mutableStateOf<Pushed?>(null) }
     val ride by RideHub.ride.collectAsState()
+    val finishedRide by RideHub.finishedRide.collectAsState()
     val isNight = rememberIsNight()
     val accent = ACCENTS[accentIndex].let { chosen -> if (isNight) chosen.dimmed() else chosen }
 
@@ -55,7 +84,10 @@ fun DashApp(activity: MainActivity) {
             }
         }
     }
-    BackHandler(enabled = screen != Screen.Dash) { screen = Screen.Dash }
+    LaunchedEffect(ride.isRiding) { if (ride.isRiding) pushed = null }
+    BackHandler(enabled = pushed != null || tab != Tab.Home) {
+        if (pushed != null) pushed = null else tab = Tab.Home
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -69,27 +101,70 @@ fun DashApp(activity: MainActivity) {
         CompositionLocalProvider(LocalAccent provides accent) {
             Surface(Modifier.fillMaxSize(), color = Palette.Void) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    when (screen) {
-                        Screen.Dash -> DashScreen(
-                            activity = activity,
-                            onOpenRides = { screen = Screen.Rides },
-                            onOpenSettings = { screen = Screen.Settings },
-                            onOpenCharging = { screen = Screen.Charging },
-                        )
-                        Screen.Rides -> RidesScreen(onBack = { screen = Screen.Dash })
-                        Screen.Charging -> ChargingScreen(activity, onBack = { screen = Screen.Dash })
-                        Screen.Settings -> SettingsScreen(
+                    val summary = finishedRide
+                    val current = pushed
+                    when {
+                        ride.isRiding -> DashScreen(activity, onOpenSettings = {}, onOpenRide = {})
+                        summary != null -> RideDetailScreen(summary, onBack = {}, onDone = { RideHub.finishedRide.value = null })
+                        current is Pushed.Settings -> SettingsScreen(
                             activity = activity,
                             accentIndex = accentIndex,
                             onAccentChange = { index ->
                                 accentIndex = index
                                 Prefs.setAccentIndex(activity, index)
                             },
-                            onBack = { screen = Screen.Dash },
+                            onBack = { pushed = null },
                         )
+                        current is Pushed.Charging -> ChargingScreen(activity, onBack = { pushed = null })
+                        current is Pushed.Ride -> RideDetailScreen(
+                            current.record,
+                            onBack = { pushed = null },
+                            onDelete = {
+                                RideStore.delete(activity, current.record.startedAtMillis)
+                                pushed = null
+                            },
+                        )
+                        else -> Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f)) {
+                                when (tab) {
+                                    Tab.Home -> DashScreen(
+                                        activity,
+                                        onOpenSettings = { pushed = Pushed.Settings },
+                                        onOpenRide = { record -> pushed = Pushed.Ride(record) },
+                                    )
+                                    Tab.Rides -> RidesListScreen(onOpenRide = { record -> pushed = Pushed.Ride(record) })
+                                    Tab.Stats -> StatsScreen()
+                                    Tab.Battery -> BatteryScreen(activity, onOpenCharging = { pushed = Pushed.Charging })
+                                }
+                            }
+                            BottomTabs(tab) { chosen -> tab = chosen }
+                        }
                     }
+                    TopBanners(Modifier.align(Alignment.TopCenter).padding(16.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BottomTabs(selected: Tab, onSelect: (Tab) -> Unit) {
+    val accent = LocalAccent.current
+    NavigationBar(containerColor = Palette.Graphite, tonalElevation = 0.dp) {
+        Tab.entries.forEach { tab ->
+            NavigationBarItem(
+                selected = tab == selected,
+                onClick = { onSelect(tab) },
+                icon = { Icon(tab.icon, contentDescription = null) },
+                label = { Text(tab.label) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = Palette.Void,
+                    selectedTextColor = Palette.Paper,
+                    indicatorColor = accent.end,
+                    unselectedIconColor = Palette.Fog,
+                    unselectedTextColor = Palette.Fog,
+                ),
+            )
         }
     }
 }

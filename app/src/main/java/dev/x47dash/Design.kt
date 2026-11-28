@@ -14,6 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -202,26 +210,59 @@ fun ScreenHeader(title: String, onBack: () -> Unit) {
 
 /**
  * Street map when online, simple trace when offline. With [height] set, the offline trace shrinks to the route's
- * own shape instead of floating in an empty box; without it the caller's modifier decides the size.
+ * own shape instead of floating in an empty box; without it the caller's modifier decides the size. With [expandable],
+ * a tap opens the route full screen, where it can be moved and zoomed.
  */
 @Composable
-fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, interactive: Boolean = false) {
+fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, expandable: Boolean = false) {
     if (route.size < 2) {
         Text("Not enough GPS points to draw this route.", color = Palette.Fog, fontSize = 14.sp, modifier = modifier)
         return
     }
     val context = LocalContext.current
     val online = remember { hasInternet(context) }
-    if (online) {
-        RouteMap(route, if (height != null) modifier.height(height) else modifier, interactive)
-        return
-    }
+    var fullScreen by remember { mutableStateOf(false) }
     val shapeRatio = remember(route) { routeAspectRatio(route) }
-    val framed = (if (height != null) modifier.heightIn(max = height).aspectRatio(shapeRatio) else modifier)
-        .clip(RoundedCornerShape(20.dp))
-        .background(Palette.Void.copy(alpha = 0.45f))
-        .padding(12.dp)
-    BasicRouteTrace(route, framed)
+    val sized = when {
+        height == null -> modifier
+        online -> modifier.height(height)
+        else -> modifier.heightIn(max = height).aspectRatio(shapeRatio)
+    }
+    Box(sized.clip(RoundedCornerShape(20.dp))) {
+        if (online) {
+            RouteMap(route, Modifier.fillMaxSize(), interactive = false)
+        } else {
+            BasicRouteTrace(route, Modifier.fillMaxSize().background(Palette.Void.copy(alpha = 0.45f)).padding(12.dp))
+        }
+        if (expandable) {
+            Box(Modifier.matchParentSize().clickable(onClickLabel = "Open map full screen") { fullScreen = true })
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(10.dp).size(40.dp).clip(CircleShape).background(Palette.Void.copy(alpha = 0.7f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Fullscreen, contentDescription = null, tint = Palette.Paper, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+    if (fullScreen) {
+        Dialog(onDismissRequest = { fullScreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Palette.Void)) {
+                if (online) {
+                    RouteMap(route, Modifier.fillMaxSize(), interactive = true)
+                } else {
+                    BasicRouteTrace(route, Modifier.fillMaxSize().padding(24.dp))
+                }
+                RoundIconButton(
+                    Icons.Filled.Close,
+                    "Close map",
+                    { fullScreen = false },
+                    Modifier.align(Alignment.TopEnd).padding(16.dp),
+                    diameter = 56.dp,
+                    onCard = true,
+                )
+            }
+        }
+    }
 }
 
 private fun routeAspectRatio(route: List<RoutePoint>): Float {
@@ -240,7 +281,7 @@ private fun hasInternet(context: Context): Boolean {
 }
 
 @Composable
-private fun BasicRouteTrace(route: List<RoutePoint>, modifier: Modifier) {
+fun BasicRouteTrace(route: List<RoutePoint>, modifier: Modifier) {
     val accent = LocalAccent.current
     Canvas(modifier.padding(6.dp)) {
         val latitudes = route.map { point -> point.latitude }

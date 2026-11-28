@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">X47 Dash</string>
+    <string name="split_screen_label">X47 Dash split screen</string>
+    <string name="split_screen_description">Puts X47 Dash and Google Maps side by side when a ride starts. It does not read anything on your screen.</string>
 </resources>

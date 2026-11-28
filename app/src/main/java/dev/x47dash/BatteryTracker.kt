@@ -5,13 +5,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** A battery % the rider read off the bike. [justCharged] marks the start of a charge cycle. */
+/**
+ * A battery % the rider read off the bike. [justCharged] marks the start of a charge cycle; for those, [charger],
+ * [chargedFromPercent] and [pricePerUnit] describe the charge (no price at Supernova stations).
+ */
 data class BatteryReading(
     val atMillis: Long,
     val percent: Int,
     val justCharged: Boolean,
     val missedRide: Boolean,
-)
+    val charger: String? = null,
+    val chargedFromPercent: Int? = null,
+    val pricePerUnit: Float? = null,
+) {
+    fun chargeKwh(capacityWh: Double) = chargedFromPercent?.let { from -> capacityWh / 1000 * (percent - from).coerceAtLeast(0) / 100 }
+
+    fun chargeCost(capacityWh: Double) = pricePerUnit?.let { price -> chargeKwh(capacityWh)?.times(price) }
+}
 
 data class BatteryEstimate(
     val percentNow: Float,
@@ -49,7 +59,15 @@ object BatteryTracker {
         val array = JSONArray(file(context).readText())
         (0 until array.length()).map { index ->
             val entry = array.getJSONObject(index)
-            BatteryReading(entry.getLong("atMillis"), entry.getInt("percent"), entry.getBoolean("justCharged"), entry.optBoolean("missedRide"))
+            BatteryReading(
+                atMillis = entry.getLong("atMillis"),
+                percent = entry.getInt("percent"),
+                justCharged = entry.getBoolean("justCharged"),
+                missedRide = entry.optBoolean("missedRide"),
+                charger = entry.optString("charger").ifEmpty { null },
+                chargedFromPercent = if (entry.has("chargedFromPercent")) entry.getInt("chargedFromPercent") else null,
+                pricePerUnit = if (entry.has("pricePerUnit")) entry.getDouble("pricePerUnit").toFloat() else null,
+            )
         }.sortedBy { reading -> reading.atMillis }
     }.getOrDefault(emptyList())
 
@@ -62,12 +80,17 @@ object BatteryTracker {
                     .put("percent", reading.percent)
                     .put("justCharged", reading.justCharged)
                     .put("missedRide", reading.missedRide)
+                    .apply {
+                        reading.charger?.let { charger -> put("charger", charger) }
+                        reading.chargedFromPercent?.let { from -> put("chargedFromPercent", from) }
+                        reading.pricePerUnit?.let { price -> put("pricePerUnit", price.toDouble()) }
+                    }
             )
         }
         file(context).writeText(array.toString())
     }
 
-    fun add(context: Context, reading: BatteryReading) = save(context, readings(context) + reading)
+    fun add(context: Context, vararg newReadings: BatteryReading) = save(context, readings(context) + newReadings)
 
     fun delete(context: Context, atMillis: Long) = save(context, readings(context).filterNot { reading -> reading.atMillis == atMillis })
 

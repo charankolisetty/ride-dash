@@ -236,6 +236,12 @@ private fun setupChecks(activity: MainActivity): List<SetupCheck> = listOf(
         action = { activity.openMiuiAutostart() },
     ),
     SetupCheck(
+        title = "Split screen",
+        detail = "Puts the dashboard and Google Maps side by side when a ride starts. Turn on X47 Dash split screen in Accessibility.",
+        isDone = SplitScreenService.isEnabled,
+        action = { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+    ),
+    SetupCheck(
         title = "Maps floating window",
         detail = "Allow Picture in picture for Google Maps. While navigating, Maps then floats over the dashboard.",
         isDone = null,

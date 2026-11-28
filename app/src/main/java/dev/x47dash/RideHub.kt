@@ -96,10 +96,6 @@ object Prefs {
 
     fun setBatteryKwh(context: Context, kwh: Float) = store(context).edit().putFloat("battery_kwh", kwh).apply()
 
-    fun tariffPerUnit(context: Context) = store(context).getFloat("tariff_per_unit", 16f)
-
-    fun setTariffPerUnit(context: Context, rupees: Float) = store(context).edit().putFloat("tariff_per_unit", rupees).apply()
-
     fun tripResetAtMillis(context: Context) = store(context).getLong("trip_reset_at", 0L)
 
     fun resetTrip(context: Context) = store(context).edit().putLong("trip_reset_at", System.currentTimeMillis()).apply()

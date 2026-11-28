@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -24,9 +25,12 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_AUTO_RIDE = "auto_ride"
+        private const val SPLIT_SETTLE_MILLIS = 300L
+        private const val SPLIT_FALLBACK_MILLIS = 1_500L
     }
 
     private var pendingRideByCharger: Boolean? = null
+    private var mapsWaitingForSplit = false
 
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val byCharger = pendingRideByCharger
@@ -86,6 +90,34 @@ class MainActivity : ComponentActivity() {
                 .putExtra(RideService.EXTRA_BY_CHARGER, byCharger)
         )
         reconnectMapsLink()
+        openMapsBeside()
+    }
+
+    // Opens Maps in the other half of a split screen. MIUI needs the split to settle before Maps is launched into it.
+    private fun openMapsBeside() {
+        when {
+            isInMultiWindowMode -> launchMapsAdjacent()
+            SplitScreenService.enterSplitScreen() -> {
+                mapsWaitingForSplit = true
+                window.decorView.postDelayed({ launchMapsIfWaiting() }, SPLIT_FALLBACK_MILLIS)
+            }
+        }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (isInMultiWindowMode) window.decorView.postDelayed({ launchMapsIfWaiting() }, SPLIT_SETTLE_MILLIS)
+    }
+
+    private fun launchMapsIfWaiting() {
+        if (!mapsWaitingForSplit) return
+        mapsWaitingForSplit = false
+        launchMapsAdjacent()
+    }
+
+    private fun launchMapsAdjacent() {
+        val maps = packageManager.getLaunchIntentForPackage(NavListener.MAPS_PACKAGE) ?: return
+        startActivity(maps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
     }
 
     // MIUI does not rebind a notification listener after the app is killed, so ask for it each time.
@@ -97,8 +129,9 @@ class MainActivity : ComponentActivity() {
 
     fun stopRide() = RideService.send(this, RideService.ACTION_STOP_RIDE)
 
-    // While navigating, Google Maps shrinks into its own floating window when the dashboard comes back to the front.
+    // Without split screen, Google Maps shrinks into its own floating window when the dashboard comes back to the front.
     fun openMaps() {
+        if (isInMultiWindowMode) return launchMapsAdjacent()
         val maps = packageManager.getLaunchIntentForPackage(NavListener.MAPS_PACKAGE) ?: return
         startActivity(maps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }

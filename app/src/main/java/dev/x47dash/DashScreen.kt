@@ -85,31 +85,26 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val MAX_RING_SPEED_KMH = 160f
-private const val RECENT_ALERT_MILLIS = 24 * 3_600_000L
 private const val LAUNCH_FLASH_MILLIS = 6_000L
 private const val HOLD_TO_END_MILLIS = 1_200
 private const val EMPTY_VALUE = "—"
 private val COMPASS_POINTS = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 @Composable
-fun DashScreen(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit, onOpenCharging: () -> Unit) {
+fun DashScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (RideRecord) -> Unit) {
     val ride by RideHub.ride.collectAsState()
+    if (ride.isRiding) RideView(activity, ride) else HomeView(activity, onOpenSettings, onOpenRide)
+}
+
+@Composable
+fun TopBanners(modifier: Modifier) {
     val callerName by RideHub.callerName.collectAsState()
-    Box(Modifier.fillMaxSize()) {
-        val finishedRide by RideHub.finishedRide.collectAsState()
-        val summary = finishedRide
-        when {
-            ride.isRiding -> RideView(activity, ride)
-            summary != null -> RideSummary(activity, summary, onDone = { RideHub.finishedRide.value = null })
-            else -> GarageView(activity, onOpenRides, onOpenSettings, onOpenCharging)
-        }
-        val bikeAlert by RideHub.bikeAlert.collectAsState()
-        val caller = callerName
-        val alert = bikeAlert
-        when {
-            caller != null -> CallerBanner(caller, Modifier.align(Alignment.TopCenter).padding(16.dp))
-            alert != null -> BikeAlertBanner(alert, Modifier.align(Alignment.TopCenter).padding(16.dp))
-        }
+    val bikeAlert by RideHub.bikeAlert.collectAsState()
+    val caller = callerName
+    val alert = bikeAlert
+    when {
+        caller != null -> CallerBanner(caller, modifier)
+        alert != null -> BikeAlertBanner(alert, modifier)
     }
 }
 
@@ -127,10 +122,10 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     val overLimit = speedAlertKmh > 0 && ride.speedKmh > speedAlertKmh
     var showBatteryUpdate by remember { mutableStateOf(false) }
     if (showBatteryUpdate) {
-        LogBatteryDialog(onDismiss = { showBatteryUpdate = false }, startsAsCharged = false) { percent, justCharged, missedRide ->
-            BatteryTracker.add(activity, BatteryReading(System.currentTimeMillis(), percent, justCharged, missedRide))
+        LogBatteryDialog(onDismiss = { showBatteryUpdate = false }, startsAsCharged = false) { readings ->
+            BatteryTracker.add(activity, *readings.toTypedArray())
             val factor = anchor?.factor ?: BatteryTracker.calibrate(activity, RideStore.loadAll(activity)).factor
-            RideHub.batteryAnchor.value = BatteryAnchor(percent.toFloat(), ride.modelWhSoFar, factor)
+            RideHub.batteryAnchor.value = BatteryAnchor(readings.last().percent.toFloat(), ride.modelWhSoFar, factor)
             showBatteryUpdate = false
         }
     }
@@ -534,248 +529,6 @@ private fun HoldToEndButton(modifier: Modifier, onHold: () -> Unit) {
 }
 
 @Composable
-private fun RideSummary(activity: MainActivity, ride: RideRecord, onDone: () -> Unit) {
-    val accent = LocalAccent.current
-    val hours = ride.durationMillis / 3_600_000f
-    val averageKmh = if (hours > 0f) (ride.distanceMeters / 1000 / hours).roundToInt() else 0
-    val batteryUsed = remember(ride) {
-        BatteryTracker.ridePercent(activity, ride, BatteryTracker.calibrate(activity, RideStore.loadAll(activity)).factor)
-    }
-    val stats = @Composable { columns: Int ->
-        val items = listOfNotNull(
-            Triple("Distance", "%.1f".format(ride.distanceMeters / 1000), "km"),
-            Triple("Battery used", "~%.1f".format(batteryUsed), "%"),
-            Triple("Average", "$averageKmh", "km/h"),
-            Triple("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h"),
-            Triple("Lean left", "${ride.maxLeanLeft.roundToInt()}°", null),
-            Triple("Lean right", "${ride.maxLeanRight.roundToInt()}°", null),
-        ) + gForceStats(ride) + listOfNotNull(
-            ride.bestZeroTo60?.let { seconds -> Triple("0 to 60", "%.1f".format(seconds), "s") },
-            ride.bestZeroTo100?.let { seconds -> Triple("0 to 100", "%.1f".format(seconds), "s") },
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            items.chunked(columns).forEach { rowItems ->
-                Row(Modifier.fillMaxWidth()) {
-                    rowItems.forEach { (label, value, unit) -> Stat(label, value, unit, Modifier.weight(1f), valueSize = 24.sp) }
-                    repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
-    }
-    val actions = @Composable {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActionPill("Share card", { ShareCard.share(activity, ride, accent) }, Modifier.weight(1f), PillStyle.Light)
-            ActionPill("Share GPX", { GpxExport.share(activity, ride) }, Modifier.weight(1f))
-            ActionPill("Done", onDone, Modifier.weight(1f), PillStyle.Accent)
-        }
-    }
-    val header = @Composable {
-        Column {
-            Text("Ride complete", color = Palette.Paper, fontSize = 28.sp, fontWeight = FontWeight.Medium)
-            Text(formatTime("EEEE d MMMM, h:mm a", ride.startedAtMillis), color = Palette.Fog, fontSize = 15.sp)
-        }
-    }
-
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {
-        if (maxWidth > maxHeight * 1.3f) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    header()
-                    RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f), interactive = true)
-                }
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    TimeRow(ride)
-                    stats(3)
-                    RideGraphs(ride)
-                    actions()
-                }
-            }
-        } else {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                header()
-                RouteTrace(ride.route, Modifier.fillMaxWidth(), height = 280.dp, interactive = true)
-                TimeRow(ride)
-                stats(3)
-                RideGraphs(ride)
-                actions()
-            }
-        }
-    }
-}
-
-private data class Readiness(val label: String, val ready: Boolean)
-
-@Composable
-private fun GarageView(activity: MainActivity, onOpenRides: () -> Unit, onOpenSettings: () -> Unit, onOpenCharging: () -> Unit) {
-    val nowMillis = rememberNow()
-    val rides = remember { RideStore.loadAll(activity) }
-    val lastRide = rides.firstOrNull()
-    var refreshKey by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
-    var rain by remember { mutableStateOf<RainOutlook?>(null) }
-    LaunchedEffect(refreshKey) {
-        rain = withContext(Dispatchers.IO) { runCatching { RainCheck.fetch(activity) }.getOrNull() }
-    }
-    val recentAlert = remember(refreshKey) {
-        BikeAlertStore.loadAll(activity).firstOrNull()?.takeIf { alert -> System.currentTimeMillis() - alert.atMillis < RECENT_ALERT_MILLIS }
-    }
-    val tripKm = remember(refreshKey) { RideStats.totalsSince(rides, Prefs.tripResetAtMillis(activity)).distanceMeters / 1000 }
-    var batteryVersion by remember { mutableIntStateOf(0) }
-    var showLogBattery by remember { mutableStateOf(false) }
-    val battery = remember(refreshKey, batteryVersion) { BatteryTracker.estimate(activity, rides) }
-    if (showLogBattery) {
-        LogBatteryDialog(
-            onDismiss = { showLogBattery = false },
-            onSave = { percent, justCharged, missedRide ->
-                BatteryTracker.add(activity, BatteryReading(System.currentTimeMillis(), percent, justCharged, missedRide))
-                showLogBattery = false
-                batteryVersion++
-            },
-        )
-    }
-    var showPlanTrip by remember { mutableStateOf(false) }
-    val tripPlan = remember(refreshKey, batteryVersion) { Prefs.tripPlan(activity) }
-    val capacityWh = remember { BatteryTracker.capacityWh(activity) }
-    val tripStatus = remember(tripPlan, battery) {
-        if (tripPlan == null || battery == null) return@remember null
-        val rodeKm = rides.filter { ride -> ride.startedAtMillis >= tripPlan.startedAtMillis }.sumOf { ride -> ride.distanceMeters } / 1000
-        TripGuard.status(tripPlan, rodeKm, battery.percentNow.toDouble(), TripGuard.PLANNING_SPEED_KMH, battery.factor, capacityWh)
-    }
-    if (showPlanTrip) {
-        TripPlanDialog(
-            batteryPercentNow = battery?.percentNow,
-            factor = battery?.factor ?: 1.0,
-            capacityWh = capacityWh,
-            onDismiss = { showPlanTrip = false },
-            onSave = { plan, typedBattery ->
-                typedBattery?.let { percent -> BatteryTracker.add(activity, BatteryReading(System.currentTimeMillis(), percent, false, false)) }
-                Prefs.setTripPlan(activity, plan)
-                showPlanTrip = false
-                batteryVersion++
-            },
-        )
-    }
-    val garageInfo = @Composable {
-        GarageInfo(rides.sumOf { ride -> ride.distanceMeters } / 1000, tripKm, rain, recentAlert, battery) { showLogBattery = true }
-        Spacer(Modifier.height(10.dp))
-        if (tripStatus != null) {
-            TripStrip(tripStatus) {
-                ActionPill("End trip", {
-                    Prefs.setTripPlan(activity, null)
-                    batteryVersion++
-                })
-            }
-            Spacer(Modifier.height(10.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (tripStatus == null) ActionPill("Plan trip", { showPlanTrip = true })
-            ActionPill("Charging", onOpenCharging)
-        }
-    }
-    val readiness = remember(refreshKey) {
-        listOf(
-            Readiness("Location", activity.hasLocationPermission()),
-            Readiness("Maps link", NotificationManagerCompat.getEnabledListenerPackages(activity).contains(activity.packageName)),
-            Readiness("Battery", activity.isBatteryUnrestricted()),
-        )
-    }
-
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {
-        val landscape = maxWidth > maxHeight * 1.3f
-        if (landscape) {
-            Column(Modifier.fillMaxSize()) {
-                GarageTopBar(onOpenRides, onOpenSettings)
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom)) {
-                        ClockBlock(nowMillis)
-                        ReadinessRow(readiness, onOpenSettings)
-                        garageInfo()
-                    }
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
-                    ) {
-                        if (lastRide != null) {
-                            LastRideBlock(lastRide, traceHeight = 70.dp)
-                        } else {
-                            Text("Your last ride will show here, with its route, top speed and lean.", color = Palette.Fog, fontSize = 15.sp)
-                        }
-                        StartRideButton(activity)
-                    }
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                GarageTopBar(onOpenRides, onOpenSettings)
-                Spacer(Modifier.weight(0.6f))
-                ClockBlock(nowMillis)
-                Spacer(Modifier.height(20.dp))
-                ReadinessRow(readiness, onOpenSettings)
-                Spacer(Modifier.height(20.dp))
-                garageInfo()
-                Spacer(Modifier.weight(1f))
-                if (lastRide != null) {
-                    LastRideBlock(lastRide, traceHeight = 140.dp)
-                } else {
-                    Text(
-                        "Your last ride will show here, with its route, top speed and lean.",
-                        color = Palette.Fog,
-                        fontSize = 15.sp,
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
-                StartRideButton(activity)
-            }
-        }
-    }
-}
-
-@Composable
-private fun GarageInfo(
-    odometerKm: Double,
-    tripKm: Double,
-    rain: RainOutlook?,
-    recentAlert: BikeAlert?,
-    battery: BatteryEstimate?,
-    onLogBattery: () -> Unit,
-) {
-    val accent = LocalAccent.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (battery != null) {
-                Stat("Battery", "~${battery.percentNow.roundToInt()}", "%", Modifier.weight(1f), valueSize = 20.sp)
-                Stat("Range", "~${battery.rangeKm.roundToInt()}", "km", Modifier.weight(1f), valueSize = 20.sp)
-            } else {
-                Text("Log your battery % to see estimates.", color = Palette.Fog, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            }
-            ActionPill("Log battery", onLogBattery)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-            Stat("Odometer", "%.1f".format(odometerKm), "km", valueSize = 20.sp)
-            Stat("Trip", "%.1f".format(tripKm), "km", valueSize = 20.sp)
-        }
-        rain?.let { outlook ->
-            Text(outlook.message, color = if (outlook.likely) Palette.Signal else accent.end, fontSize = 14.sp)
-        }
-        recentAlert?.let { alert ->
-            Text(
-                "Bike alert at ${formatTime("h:mm a", alert.atMillis)}: ${listOf(alert.title, alert.text).filter { part -> part.isNotBlank() }.joinToString(". ")}",
-                color = Palette.Fog,
-                fontSize = 14.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
 private fun BikeAlertBanner(alert: BikeAlert, modifier: Modifier) {
     val accent = LocalAccent.current
     Row(
@@ -800,85 +553,6 @@ private fun BikeAlertBanner(alert: BikeAlert, modifier: Modifier) {
                 Text(alert.text, color = Palette.Paper.copy(alpha = 0.85f), fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-    }
-}
-
-@Composable
-private fun GarageTopBar(onOpenRides: () -> Unit, onOpenSettings: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("X47 Dash", color = Palette.Paper, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.weight(1f))
-        RoundIconButton(Icons.AutoMirrored.Filled.List, "Rides", onOpenRides)
-        Spacer(Modifier.width(10.dp))
-        RoundIconButton(Icons.Filled.Settings, "Settings", onOpenSettings)
-    }
-}
-
-@Composable
-private fun ClockBlock(nowMillis: Long) {
-    Column {
-        Row {
-            Text(formatTime("h:mm", nowMillis), style = numberStyle(96.sp, FontWeight.Light), modifier = Modifier.alignByBaseline())
-            Text(" " + formatTime("a", nowMillis), color = Palette.Fog, fontSize = 24.sp, modifier = Modifier.alignByBaseline())
-        }
-        Text(formatTime("EEEE d MMMM", nowMillis), color = Palette.Fog, fontSize = 18.sp)
-    }
-}
-
-@Composable
-private fun ReadinessRow(items: List<Readiness>, onFix: () -> Unit) {
-    val accent = LocalAccent.current
-    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        items.forEach { item ->
-            Row(
-                Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !item.ready, onClick = onFix).padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (item.ready) accent.end else Palette.Signal))
-                Spacer(Modifier.width(8.dp))
-                Text(item.label, color = if (item.ready) Palette.Fog else Palette.Paper, fontSize = 14.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LastRideBlock(ride: RideRecord, traceHeight: Dp) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(Palette.Graphite)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Last ride", color = Palette.Paper, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.weight(1f))
-            Text(formatTime("EEE d MMM, h:mm a", ride.startedAtMillis), color = Palette.Fog, fontSize = 13.sp)
-        }
-        Row(Modifier.fillMaxWidth()) {
-            Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f), valueSize = 22.sp)
-            Stat("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h", Modifier.weight(1.2f), valueSize = 22.sp)
-            Stat("Max lean", "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 22.sp)
-        }
-        RouteTrace(ride.route, Modifier.fillMaxWidth(), height = traceHeight)
-    }
-}
-
-@Composable
-private fun StartRideButton(activity: MainActivity) {
-    val accent = LocalAccent.current
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(68.dp)
-            .clip(RoundedCornerShape(34.dp))
-            .background(accent.brush())
-            .clickable { activity.startRide(byCharger = false) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("Start ride", color = Palette.Void, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

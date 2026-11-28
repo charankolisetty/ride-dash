@@ -28,10 +28,13 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.advancedpolyline.PolychromaticPaintList
 import java.io.File
 
 private const val MAP_ATTRIBUTION = "© OpenStreetMap contributors"
 private const val SPEED_COLOR_STEPS = 8
+private const val MAX_DRAWN_POINTS = 1_500
+private const val MIN_ZOOM = 4.0
 
 // Grey, inverted and slightly blue: turns the light OpenStreetMap style into a night map that suits the dashboard.
 private val NightMapFilter = ColorMatrixColorFilter(
@@ -62,13 +65,18 @@ fun RouteMap(route: List<RoutePoint>, modifier: Modifier, interactive: Boolean) 
                     overlayManager.tilesOverlay.loadingLineColor = Palette.Graphite.toArgb()
                     isTilesScaledToDpi = true
                     setMultiTouchControls(interactive)
+                    minZoomLevel = MIN_ZOOM
                     zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                    if (!interactive) setOnTouchListener { _, _ -> true }
+                    if (!interactive) {
+                        isClickable = false
+                        setOnTouchListener { _, _ -> false }
+                    }
                     val density = context.resources.displayMetrics.density
-                    addRoute(this, route, accent, density)
-                    val points = route.map { point -> GeoPoint(point.latitude, point.longitude) }
+                    val drawn = thin(route)
+                    addRoute(this, drawn, accent, density)
+                    val bounds = BoundingBox.fromGeoPoints(drawn.map { point -> GeoPoint(point.latitude, point.longitude) })
                     addOnFirstLayoutListener { _, _, _, _, _ ->
-                        zoomToBoundingBox(BoundingBox.fromGeoPoints(points).increaseByScale(1.25f), false)
+                        post { zoomToBoundingBox(bounds, false, (28 * density).toInt()) }
                     }
                 }
             },
@@ -81,6 +89,13 @@ fun RouteMap(route: List<RoutePoint>, modifier: Modifier, interactive: Boolean) 
             modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }
+}
+
+// ponytail: even index thinning keeps drawing fast on long rides; Douglas Peucker if corners ever look cut.
+private fun thin(route: List<RoutePoint>): List<RoutePoint> {
+    if (route.size <= MAX_DRAWN_POINTS) return route
+    val step = route.size.toDouble() / MAX_DRAWN_POINTS
+    return (0 until MAX_DRAWN_POINTS).map { index -> route[(index * step).toInt()] } + route.last()
 }
 
 private fun addRoute(mapView: MapView, route: List<RoutePoint>, accent: Accent, density: Float) {
@@ -105,19 +120,12 @@ private fun addRoute(mapView: MapView, route: List<RoutePoint>, accent: Accent, 
 
     val geoPoints = route.map { point -> GeoPoint(point.latitude, point.longitude) }
     mapView.overlays.add(line(geoPoints, accent.start.copy(alpha = 0.25f).toArgb(), 12f))
-
-    var segment = mutableListOf(geoPoints.first())
-    var segmentColor = colorFor(route[1])
-    for (index in 1 until route.size) {
-        val color = colorFor(route[index])
-        if (color != segmentColor && segment.size >= 2) {
-            mapView.overlays.add(line(segment, segmentColor, 5f))
-            segment = mutableListOf(segment.last())
-            segmentColor = color
+    val segmentColors = route.drop(1).map(::colorFor)
+    mapView.overlays.add(
+        line(geoPoints, accent.end.toArgb(), 5f).apply {
+            outlinePaintLists.add(PolychromaticPaintList(Paint(outlinePaint), { segment -> segmentColors.getOrElse(segment) { segmentColors.last() } }, false))
         }
-        segment.add(geoPoints[index])
-    }
-    mapView.overlays.add(line(segment, segmentColor, 5f))
+    )
 
     mapView.overlays.add(endpoint(mapView, geoPoints.first(), Palette.Paper, density))
     mapView.overlays.add(endpoint(mapView, geoPoints.last(), accent.end, density))
