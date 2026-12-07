@@ -27,7 +27,7 @@ object ShareCard {
     fun share(context: Context, ride: RideRecord, accent: Accent) {
         val folder = File(context.cacheDir, "cards").apply { mkdirs() }
         val file = File(folder, "x47-ride-${formatTime("yyyy-MM-dd-HHmm", ride.startedAtMillis)}.png")
-        file.outputStream().use { stream -> render(ride, accent).compress(Bitmap.CompressFormat.PNG, 100, stream) }
+        file.outputStream().use { stream -> render(ride, accent, Units.of(context)).compress(Bitmap.CompressFormat.PNG, 100, stream) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
         val send = Intent(Intent.ACTION_SEND)
             .setType("image/png")
@@ -42,7 +42,7 @@ object ShareCard {
         this.typeface = typeface
     }
 
-    private fun render(ride: RideRecord, accent: Accent): Bitmap {
+    private fun render(ride: RideRecord, accent: Accent, units: Units): Bitmap {
         val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Palette.Void.toArgb())
@@ -57,7 +57,7 @@ object ShareCard {
         val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         val numbers = Typeface.create("sans-serif-condensed", Typeface.BOLD)
 
-        canvas.drawText("X47 Dash", 80f, 130f, paint(38f, Palette.Fog, medium))
+        canvas.drawText(APP_NAME, 80f, 130f, paint(38f, Palette.Fog, medium))
         canvas.drawText(formatTime("EEEE d MMMM", ride.startedAtMillis), 80f, 215f, paint(66f, Palette.Paper, medium))
         canvas.drawText(formatTime("h:mm a", ride.startedAtMillis), 80f, 275f, paint(40f, Palette.Fog, regular))
 
@@ -67,12 +67,12 @@ object ShareCard {
         val averageKmh = if (hours > 0f) (ride.distanceMeters / 1000 / hours).roundToInt() else 0
         val maxLean = maxOf(ride.maxLeanLeft, ride.maxLeanRight).takeIf { lean -> lean <= PLAUSIBLE_LEAN_DEGREES }
         val stats = listOf(
-            "Distance" to "%.1f km".format(ride.distanceMeters / 1000),
+            "Distance" to units.distance(ride.distanceMeters / 1000),
             "Ride time" to "${ride.durationMillis / 60_000} min",
-            "Top speed" to "${ride.topSpeedKmh.roundToInt()} km/h",
-            "Average" to "$averageKmh km/h",
+            "Top speed" to units.speed(ride.topSpeedKmh),
+            "Average" to units.speed(averageKmh.toFloat()),
             "Max lean" to (maxLean?.let { lean -> "${lean.roundToInt()}°" } ?: "N/A"),
-            "0 to 60" to (ride.bestZeroTo60?.let { seconds -> "%.1f s".format(seconds) } ?: "N/A"),
+            "0 to ${if (units.miles) "60 km/h" else "60"}" to (ride.bestZeroTo60?.let { seconds -> "%.1f s".format(seconds) } ?: "N/A"),
         )
         val labelPaint = paint(34f, Palette.Fog, regular)
         val valuePaint = paint(70f, Palette.Paper, numbers)

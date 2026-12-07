@@ -13,7 +13,7 @@ object GpxExport {
         val file = File(folder, "x47-ride-${formatTime("yyyy-MM-dd-HHmm", ride.startedAtMillis)}.gpx")
         file.writeText(buildString {
             append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
-            append("""<gpx version="1.1" creator="X47 Dash" xmlns="http://www.topografix.com/GPX/1/1">""").append('\n')
+            append("""<gpx version="1.1" creator="$APP_NAME" xmlns="http://www.topografix.com/GPX/1/1">""").append('\n')
             append("<trk><name>").append(name).append("</name><trkseg>\n")
             ride.route.forEach { (latitude, longitude) ->
                 append(String.format(Locale.US, "<trkpt lat=\"%.6f\" lon=\"%.6f\"/>\n", latitude, longitude))

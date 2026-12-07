@@ -69,3 +69,41 @@ object RideStats {
         )
     }
 }
+
+data class MonthReport(
+    val monthStartMillis: Long,
+    val distanceKm: Double,
+    val rides: Int,
+    val ridingMillis: Long,
+    val energyKwh: Double,
+    val chargingSpend: Double,
+    val co2SavedKg: Double,
+)
+
+object MonthlyReport {
+    // ponytail: fixed comparison numbers, a typical 150 cc petrol bike and India's average grid; make them settings if riders ask.
+    private const val PETROL_KM_PER_LITRE = 40.0
+    private const val PETROL_KG_CO2_PER_LITRE = 2.31
+    private const val GRID_KG_CO2_PER_KWH = 0.71
+
+    fun co2SavedKg(distanceKm: Double, energyKwh: Double) =
+        distanceKm / PETROL_KM_PER_LITRE * PETROL_KG_CO2_PER_LITRE - energyKwh * GRID_KG_CO2_PER_KWH
+
+    fun build(rides: List<RideRecord>, charges: List<BatteryReading>, energyWh: (RideRecord) -> Double, capacityWh: Double): List<MonthReport> {
+        val byMonth = rides.groupBy { ride -> RideStats.startOfMonth(ride.startedAtMillis) }
+        return byMonth.toSortedMap(compareByDescending { start -> start }).map { (monthStart, monthRides) ->
+            val nextMonth = RideStats.startOfMonth(monthStart + 32L * 24 * 3_600_000)
+            val distanceKm = monthRides.sumOf { ride -> ride.distanceMeters } / 1000
+            val energyKwh = monthRides.sumOf(energyWh) / 1000
+            MonthReport(
+                monthStartMillis = monthStart,
+                distanceKm = distanceKm,
+                rides = monthRides.size,
+                ridingMillis = monthRides.sumOf { ride -> ride.durationMillis },
+                energyKwh = energyKwh,
+                chargingSpend = charges.filter { charge -> charge.atMillis in monthStart until nextMonth }.mapNotNull { charge -> charge.chargeCost(capacityWh) }.sum(),
+                co2SavedKg = co2SavedKg(distanceKm, energyKwh),
+            )
+        }
+    }
+}

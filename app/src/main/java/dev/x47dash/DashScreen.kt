@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,9 +92,9 @@ private const val EMPTY_VALUE = "N/A"
 private val COMPASS_POINTS = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 @Composable
-fun DashScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (RideRecord) -> Unit) {
+fun DashScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (RideRecord) -> Unit, onOpenReminders: () -> Unit = {}) {
     val ride by RideHub.ride.collectAsState()
-    if (ride.isRiding) RideView(activity, ride) else HomeView(activity, onOpenSettings, onOpenRide)
+    if (ride.isRiding) RideView(activity, ride) else HomeView(activity, onOpenSettings, onOpenRide, onOpenReminders)
 }
 
 @Composable
@@ -115,6 +116,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     val nowMillis = rememberNow()
     val launch = ride.lastLaunch?.takeIf { result -> nowMillis - result.atMillis < LAUNCH_FLASH_MILLIS }
     val speedAlertKmh = remember { Prefs.speedAlertKmh(activity) }
+    val previousBests = remember { RideStats.bests(RideStore.loadAll(activity)) }
     val anchor by RideHub.batteryAnchor.collectAsState()
     val tripStatus by RideHub.tripStatus.collectAsState()
     val capacityWh = remember { BatteryTracker.capacityWh(activity) }
@@ -131,7 +133,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     }
     val tripOrStats = @Composable {
         when {
-            launch != null -> LaunchFlash(launch)
+            launch != null -> LaunchFlash(launch, previousBests)
             tripStatus != null -> TripStrip(tripStatus!!)
             else -> TripStats(ride, nowMillis, liveBattery)
         }
@@ -167,7 +169,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                         if (launch != null) {
                             Stat(launch.label, "%.1f".format(launch.seconds), "s", valueColor = LocalAccent.current.end)
                         } else {
-                            Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km")
+                            Stat("Distance", LocalUnits.current.distanceNumber(ride.distanceMeters / 1000), LocalUnits.current.distanceUnit)
                         }
                         Stat("Ride time", rideTimeText(ride, nowMillis))
                     }
@@ -196,6 +198,15 @@ private fun SpeedRing(ride: RideState, overLimit: Boolean, modifier: Modifier) {
         if (overLimit) chosen.copy(start = Palette.Signal, end = Palette.Signal) else chosen
     }
     val speed by animateFloatAsState(ride.speedKmh, tween(900, easing = LinearEasing), label = "speed")
+    // One sweep of the ring when a ride starts, like an instrument cluster waking up.
+    val intro = remember { Animatable(0f) }
+    val reduceMotion = rememberReduceMotion()
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            intro.animateTo(1f, tween(650))
+            intro.animateTo(0f, tween(650))
+        }
+    }
     BoxWithConstraints(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
         val diameter = maxWidth
         Canvas(Modifier.fillMaxSize()) {
@@ -216,7 +227,7 @@ private fun SpeedRing(ride: RideState, overLimit: Boolean, modifier: Modifier) {
                     cap = StrokeCap.Round,
                 )
             }
-            val fraction = (speed / MAX_RING_SPEED_KMH).coerceIn(0f, 1f)
+            val fraction = maxOf((speed / MAX_RING_SPEED_KMH).coerceIn(0f, 1f), intro.value)
             if (fraction > 0.003f) {
                 // The sweep gradient wraps at 0°, so the arc starts 10° in to keep its round cap off the seam.
                 val spectrum = Brush.sweepGradient(
@@ -237,12 +248,12 @@ private fun SpeedRing(ride: RideState, overLimit: Boolean, modifier: Modifier) {
         val speedSize = with(LocalDensity.current) { (diameter * 0.34f).toSp() }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                speed.roundToInt().toString(),
+                LocalUnits.current.speedValue(speed).roundToInt().toString(),
                 style = numberStyle(speedSize),
                 color = if (overLimit) Palette.Signal else Palette.Paper,
             )
             Text(
-                if (ride.hasGpsFix) "km/h" else "Finding GPS",
+                if (ride.hasGpsFix) LocalUnits.current.speedUnit else "Finding GPS",
                 color = if (ride.hasGpsFix) Palette.Fog else accent.end,
                 fontSize = 16.sp,
             )
@@ -260,7 +271,7 @@ private const val GAUGE_LEAN_LIMIT = 60f
 private fun LeanGauge(ride: RideState, modifier: Modifier = Modifier) {
     val accent = LocalAccent.current
     val textMeasurer = rememberTextMeasurer()
-    val lean by animateFloatAsState(ride.leanDegrees, tween(150), label = "lean")
+    val lean by animateFloatAsState(ride.leanDegrees, androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 300f), label = "lean")
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.fillMaxWidth(0.82f).aspectRatio(2.5f)) {
             val labelRoom = 20.dp.toPx()
@@ -308,7 +319,7 @@ private fun LeanGauge(ride: RideState, modifier: Modifier = Modifier) {
 @Composable
 private fun TripStats(ride: RideState, nowMillis: Long, batteryPercent: Float?) {
     Row(Modifier.fillMaxWidth()) {
-        Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f))
+        Stat("Distance", LocalUnits.current.distanceNumber(ride.distanceMeters / 1000), LocalUnits.current.distanceUnit, Modifier.weight(1f))
         Stat("Ride time", rideTimeText(ride, nowMillis), modifier = Modifier.weight(1f))
         if (batteryPercent != null) {
             Stat("Battery", "~${batteryPercent.roundToInt()}", "%", Modifier.weight(0.9f))
@@ -320,10 +331,15 @@ private fun TripStats(ride: RideState, nowMillis: Long, batteryPercent: Float?) 
 }
 
 @Composable
-private fun LaunchFlash(launch: LaunchResult) {
+private fun LaunchFlash(launch: LaunchResult, previousBests: PersonalBests) {
     val accent = LocalAccent.current
+    val previousBest = if (launch.label.contains("100")) previousBests.zeroTo100?.value else previousBests.zeroTo60?.value
+    val isPersonalBest = previousBest == null || launch.seconds < previousBest
+    val pop = remember(launch.atMillis) { Animatable(0.85f) }
+    LaunchedEffect(launch.atMillis) { pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 400f)) }
     Row(
         Modifier
+            .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(accent.brush())
@@ -332,7 +348,12 @@ private fun LaunchFlash(launch: LaunchResult) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(launch.label, color = Palette.Void, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Best this ride %.1f s".format(launch.bestSeconds), color = Palette.Void.copy(alpha = 0.7f), fontSize = 13.sp)
+            Text(
+                if (isPersonalBest) "New personal best" else "Best this ride %.1f s".format(launch.bestSeconds),
+                color = Palette.Void.copy(alpha = if (isPersonalBest) 1f else 0.7f),
+                fontSize = 13.sp,
+                fontWeight = if (isPersonalBest) FontWeight.Bold else FontWeight.Normal,
+            )
         }
         Text("%.1f".format(launch.seconds), style = numberStyle(40.sp, FontWeight.Bold), color = Palette.Void)
         Text(" s", color = Palette.Void, fontSize = 18.sp)

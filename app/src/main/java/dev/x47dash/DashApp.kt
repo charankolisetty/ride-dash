@@ -56,6 +56,8 @@ import java.util.Locale
 private const val NIGHT_ENTER_LUX = 10f
 private const val NIGHT_EXIT_LUX = 40f
 private const val NIGHT_BRIGHTNESS = 0.12f
+private const val BRIGHT_ENTER_LUX = 2_500f
+private const val BRIGHT_EXIT_LUX = 800f
 
 enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home),
@@ -68,12 +70,17 @@ enum class Tab(val label: String, val icon: ImageVector) {
 sealed interface Pushed {
     data object Settings : Pushed
     data object Charging : Pushed
+    data object Reminders : Pushed
+    data class History(val kind: HistoryKind) : Pushed
     data class Ride(val record: RideRecord) : Pushed
 }
 
 @Composable
 fun DashApp(activity: MainActivity) {
-    var accentIndex by remember { mutableIntStateOf(Prefs.accentIndex(activity).coerceIn(ACCENTS.indices)) }
+    val accents = availableAccents()
+    var accentIndex by remember { mutableIntStateOf(Prefs.accentIndex(activity).coerceIn(accents.indices)) }
+    var themeMode by remember { mutableStateOf(ThemeMode.entries.firstOrNull { mode -> mode.name == activity.intent.getStringExtra("theme") } ?: Prefs.themeMode(activity)) }
+    var onboarding by remember { mutableStateOf((!Prefs.onboarded(activity) && Bikes.choice(activity) == null) || DevLaunch.open(activity.intent) == "onboarding") }
     // ponytail: "tab" launch extra lets adb open a tab for screenshots, since MIUI blocks injected taps.
     var tab by remember { mutableStateOf(Tab.entries.firstOrNull { entry -> entry.name == activity.intent.getStringExtra("tab") } ?: Tab.Home) }
     var pushed by remember {
@@ -81,6 +88,11 @@ fun DashApp(activity: MainActivity) {
             when (DevLaunch.open(activity.intent)) {
                 "settings" -> Pushed.Settings
                 "charging" -> Pushed.Charging
+                "reminders" -> Pushed.Reminders
+                "readings" -> Pushed.History(HistoryKind.Readings)
+                "charges" -> Pushed.History(HistoryKind.Charges)
+                "alerts" -> Pushed.History(HistoryKind.Alerts)
+                "months" -> Pushed.History(HistoryKind.Months)
                 "ride" -> RideStore.loadAll(activity).firstOrNull()?.let { record -> Pushed.Ride(record) }
                 else -> null
             }
@@ -91,8 +103,25 @@ fun DashApp(activity: MainActivity) {
     }
     val ride by RideHub.ride.collectAsState()
     val finishedRide by RideHub.finishedRide.collectAsState()
-    val isNight = rememberIsNight()
-    val accent = ACCENTS[accentIndex].let { chosen -> if (isNight) chosen.dimmed() else chosen }
+    val light = rememberAmbientLight()
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val useDark = when (themeMode) {
+        ThemeMode.Dark -> true
+        ThemeMode.Light -> false
+        ThemeMode.System -> systemDark
+        ThemeMode.Auto -> !light.isBright
+    }
+    val isNight = useDark && light.isNight
+    val targetColors = if (useDark) DarkColors else LightColors
+    if (Palette.colors != targetColors) Palette.colors = targetColors
+    val accent = accents[accentIndex].let { chosen ->
+        when {
+            !useDark -> chosen.forLight()
+            isNight -> chosen.dimmed()
+            else -> chosen
+        }
+    }
+    val units = Units.of(activity)
 
     LaunchedEffect(isNight, ride.isRiding) {
         activity.window.attributes = activity.window.attributes.apply {
@@ -109,20 +138,19 @@ fun DashApp(activity: MainActivity) {
     }
 
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = accent.start,
-            onPrimary = Palette.Void,
-            background = Palette.Void,
-            surface = Palette.Graphite,
-            onSurface = Palette.Paper,
-        )
+        colorScheme = if (useDark) {
+            darkColorScheme(primary = accent.start, onPrimary = Palette.Void, background = Palette.Void, surface = Palette.Graphite, onSurface = Palette.Paper)
+        } else {
+            androidx.compose.material3.lightColorScheme(primary = accent.start, onPrimary = Palette.Void, background = Palette.Void, surface = Palette.Graphite, onSurface = Palette.Paper)
+        }
     ) {
-        CompositionLocalProvider(LocalAccent provides accent) {
+        CompositionLocalProvider(LocalAccent provides accent, LocalUnits provides units) {
             Surface(Modifier.fillMaxSize(), color = Palette.Void) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     val summary = finishedRide
                     val current = pushed
                     when {
+                        onboarding && !ride.isRiding -> OnboardingScreen(activity) { onboarding = false }
                         ride.isRiding -> DashScreen(activity, onOpenSettings = {}, onOpenRide = {})
                         summary != null -> RideDetailScreen(summary, onBack = {}, onDone = { RideHub.finishedRide.value = null })
                         current is Pushed.Settings -> SettingsScreen(
@@ -132,8 +160,16 @@ fun DashApp(activity: MainActivity) {
                                 accentIndex = index
                                 Prefs.setAccentIndex(activity, index)
                             },
+                            themeMode = themeMode,
+                            onThemeChange = { mode ->
+                                themeMode = mode
+                                Prefs.setThemeMode(activity, mode)
+                            },
+                            onOpenReminders = { pushed = Pushed.Reminders },
                             onBack = { pushed = null },
                         )
+                        current is Pushed.Reminders -> RemindersScreen(onBack = { pushed = Pushed.Settings })
+                        current is Pushed.History -> HistoryScreen(current.kind, onBack = { pushed = null })
                         current is Pushed.Charging -> ChargingScreen(activity, onBack = { pushed = null })
                         current is Pushed.Ride -> RideDetailScreen(
                             current.record,
@@ -150,10 +186,15 @@ fun DashApp(activity: MainActivity) {
                                         activity,
                                         onOpenSettings = { pushed = Pushed.Settings },
                                         onOpenRide = { record -> pushed = Pushed.Ride(record) },
+                                        onOpenReminders = { pushed = Pushed.Reminders },
                                     )
                                     Tab.Rides -> RidesListScreen(onOpenRide = { record -> pushed = Pushed.Ride(record) })
-                                    Tab.Stats -> StatsScreen()
-                                    Tab.Battery -> BatteryScreen(activity, onOpenCharging = { pushed = Pushed.Charging })
+                                    Tab.Stats -> StatsScreen(onOpenHistory = { kind -> pushed = Pushed.History(kind) })
+                                    Tab.Battery -> BatteryScreen(
+                                        activity,
+                                        onOpenCharging = { pushed = Pushed.Charging },
+                                        onOpenHistory = { kind -> pushed = Pushed.History(kind) },
+                                    )
                                 }
                             }
                             // Sideways, a bottom bar would take a fifth of the height, so the tabs move to a rail on the left.
@@ -223,10 +264,14 @@ private fun BottomTabs(selected: Tab, onSelect: (Tab) -> Unit) {
     }
 }
 
+data class AmbientLight(val isNight: Boolean, val isBright: Boolean)
+
+/** Dark below a few lux, bright in daylight. Each switch has a gap between its on and off levels, so it does not flicker. */
 @Composable
-fun rememberIsNight(): Boolean {
+fun rememberAmbientLight(): AmbientLight {
     val context = LocalContext.current
     var isNight by remember { mutableStateOf(false) }
+    var isBright by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         val manager = context.getSystemService(SensorManager::class.java)
         val listener = object : SensorEventListener {
@@ -234,6 +279,8 @@ fun rememberIsNight(): Boolean {
                 val lux = event.values[0]
                 if (isNight && lux > NIGHT_EXIT_LUX) isNight = false
                 else if (!isNight && lux < NIGHT_ENTER_LUX) isNight = true
+                if (isBright && lux < BRIGHT_EXIT_LUX) isBright = false
+                else if (!isBright && lux > BRIGHT_ENTER_LUX) isBright = true
             }
 
             override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
@@ -243,7 +290,7 @@ fun rememberIsNight(): Boolean {
         }
         onDispose { manager.unregisterListener(listener) }
     }
-    return isNight
+    return AmbientLight(isNight, isBright)
 }
 
 @Composable

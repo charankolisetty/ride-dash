@@ -127,6 +127,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
 
     override fun onCreate() {
         super.onCreate()
+        Bikes.apply(this)
         locationManager = getSystemService(LocationManager::class.java)
         sensorManager = getSystemService(SensorManager::class.java)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -342,6 +343,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
             paceKmh = paceKmh,
             factor = anchor.factor,
             capacityWh = capacityWh,
+            units = Units.of(this),
         )
         val previous = RideHub.tripStatus.value
         RideHub.tripStatus.value = status

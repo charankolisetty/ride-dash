@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "X47Dash"
+rootProject.name = "RideDash"
 include(":app")

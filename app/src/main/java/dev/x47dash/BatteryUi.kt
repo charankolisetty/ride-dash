@@ -44,8 +44,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val TABLE_SPEEDS = listOf(40, 50, 60, 70, 80, 100)
-private const val READINGS_SHOWN = 10
-private const val CHARGES_SHOWN = 8
+private const val READINGS_PREVIEW = 5
+private const val CHARGES_PREVIEW = 5
 
 /**
  * Logs what the bike shows. After charging it also asks the charger, the % it started from and, except at Supernova
@@ -63,7 +63,9 @@ fun LogBatteryDialog(
     var percentText by remember { mutableStateOf("") }
     var fromText by remember { mutableStateOf("") }
     var priceText by remember { mutableStateOf("") }
-    var charger by remember { mutableStateOf(CHARGERS.first()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val chargers = remember { bikeChargers(context) }
+    var charger by remember { mutableStateOf(chargers.first()) }
     var missedRide by remember { mutableStateOf(false) }
     val percent = percentOrNull(percentText)
     val fromPercent = percentOrNull(fromText)
@@ -89,13 +91,13 @@ fun LogBatteryDialog(
                     ActionPill("Reading now", { justCharged = false }, Modifier.weight(1f), if (!justCharged) PillStyle.Accent else PillStyle.Plain)
                 }
                 if (justCharged) {
-                    ChargerPicker(charger) { chosen -> charger = chosen }
+                    ChargerPicker(chargers, charger) { chosen -> charger = chosen }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         NumberField(fromText, { typed -> fromText = typed.take(3) }, "From %", Modifier.weight(1f), error = fromProblem)
                         NumberField(percentText, { typed -> percentText = typed.take(3) }, "To %", Modifier.weight(1f))
                     }
                     if (charger.paidPerUnit) {
-                        NumberField(priceText, { typed -> priceText = typed }, "Price per unit, ₹", Modifier.fillMaxWidth(), decimal = true)
+                        NumberField(priceText, { typed -> priceText = typed }, "Price per unit, ${LocalUnits.current.currency}", Modifier.fillMaxWidth(), decimal = true)
                     } else {
                         Text("No price needed at Supernova stations.", color = Palette.Fog, fontSize = 13.sp)
                     }
@@ -111,7 +113,7 @@ fun LogBatteryDialog(
                             onCheckedChange = { checked -> missedRide = checked },
                             colors = CheckboxDefaults.colors(checkedColor = accent.end, checkmarkColor = Palette.Void),
                         )
-                        Text("I rode without X47 Dash since my last reading", color = Palette.Paper, fontSize = 14.sp)
+                        Text("I rode without $APP_NAME since my last reading", color = Palette.Paper, fontSize = 14.sp)
                     }
                 }
             }
@@ -145,7 +147,7 @@ fun LogBatteryDialog(
 }
 
 @Composable
-fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
+fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit, onOpenHistory: (HistoryKind) -> Unit) {
     val accent = LocalAccent.current
     val rides = remember { RideStore.loadAll(activity) }
     var version by remember { mutableIntStateOf(0) }
@@ -177,9 +179,9 @@ fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
             if (estimate != null) {
                 Row(Modifier.fillMaxWidth()) {
                     Stat("Battery now", "~${estimate.percentNow.roundToInt()}", "%", Modifier.weight(1f), valueSize = 44.sp)
-                    Stat("Range", "~${estimate.rangeKm.roundToInt()}", "km", Modifier.weight(1f), valueSize = 44.sp)
+                    Stat("Range", "~${LocalUnits.current.distanceValue(estimate.rangeKm.toDouble()).roundToInt()}", LocalUnits.current.distanceUnit, Modifier.weight(1f), valueSize = 44.sp)
                 }
-                BatteryBar(estimate.percentNow)
+                BatteryBar(estimate.percentNow, height = 10.dp)
                 Text(
                     "Last logged ${estimate.lastReading.percent}% on ${formatTime("EEE d MMM, h:mm a", estimate.lastReading.atMillis)}.",
                     color = Palette.Fog,
@@ -194,24 +196,41 @@ fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
             }
         }
 
+        NavRow(Icons.Filled.EvStation, "Find a charger nearby", "Opens Google Maps with charging stations around you") {
+            openChargerSearch(activity)
+        }
+
         Section("Charges", Icons.Filled.EvStation) {
             if (charges.isEmpty()) {
                 Text("Your charges show here with the charger, how much was added and the cost.", color = Palette.Fog, fontSize = 14.sp)
             }
-            charges.takeLast(CHARGES_SHOWN).reversed().forEach { charge ->
-                ChargeRow(charge, capacityWh)
+            charges.takeLast(CHARGES_PREVIEW).reversed().forEach { charge ->
+                ChargeRow(charge, capacityWh) {
+                    BatteryTracker.delete(activity, charge.atMillis)
+                    version++
+                }
             }
+            if (charges.size > CHARGES_PREVIEW) SeeAllButton(charges.size) { onOpenHistory(HistoryKind.Charges) }
             val monthStart = RideStats.startOfMonth(System.currentTimeMillis())
             val spentThisMonth = charges.filter { charge -> charge.atMillis >= monthStart }.mapNotNull { charge -> charge.chargeCost(capacityWh) }.sum()
             if (spentThisMonth > 0) {
-                Text("Spent this month: ₹${spentThisMonth.roundToInt()}", color = accent.end, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Spent this month: ${LocalUnits.current.money(spentThisMonth)}", color = accent.end, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
         }
 
-        Section("How your riding uses battery", Icons.AutoMirrored.Filled.TrendingUp) {
+        Section(
+            "How your riding uses battery",
+            Icons.AutoMirrored.Filled.TrendingUp,
+            trailing = {
+                InfoButton(
+                    "Your use",
+                    "Watt hours per km is how much energy each km takes, like fuel economy for an electric bike. The app starts from a physics model of your bike, then corrects it every time a battery reading shows how much was really used. Riding faster, more stops and headwinds raise it.",
+                )
+            },
+        ) {
             StatGrid(
                 listOf(
-                    Triple("Your use", calibration.whPerKm?.roundToInt()?.toString() ?: "N/A", calibration.whPerKm?.let { "Wh/km" }),
+                    Triple("Your use", calibration.whPerKm?.let { whPerKm -> LocalUnits.current.distanceValue(1.0).let { perUnit -> (whPerKm / perUnit).roundToInt().toString() } } ?: "N/A", calibration.whPerKm?.let { "Wh/${LocalUnits.current.distanceUnit}" }),
                     Triple("Learned from", "${calibration.cycles}", if (calibration.cycles == 1) "cycle" else "cycles"),
                 ),
             )
@@ -222,10 +241,11 @@ fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
                 fontSize = 13.sp,
             )
             if (calibration.cycles > 0 || estimate != null) {
+                val units = LocalUnits.current
                 StatGrid(
                     TABLE_SPEEDS.map { kmh ->
                         val whPerKm = BatteryTracker.cruisingWhPerKm(kmh.toDouble()) * calibration.factor
-                        Triple("At $kmh km/h", "${(capacityWh / whPerKm).roundToInt()}", "km")
+                        Triple("At ${units.speed(kmh.toFloat())}", "${units.distanceValue(capacityWh / whPerKm).roundToInt()}", units.distanceUnit)
                     },
                     columns = 3,
                 )
@@ -235,34 +255,34 @@ fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
         if (checks.isNotEmpty()) {
             Section("Readings", Icons.Filled.History) {
                 Text("What the bike showed, against what the app expected.", color = Palette.Fog, fontSize = 13.sp)
-                checks.takeLast(READINGS_SHOWN).reversed().forEach { (reading, expected) ->
+                checks.takeLast(READINGS_PREVIEW).reversed().forEach { (reading, expected) ->
                     ReadingRow(reading, expected) {
                         BatteryTracker.delete(activity, reading.atMillis)
                         version++
                     }
                 }
+                if (checks.size > READINGS_PREVIEW) SeeAllButton(checks.size) { onOpenHistory(HistoryKind.Readings) }
             }
         }
         Spacer(Modifier.height(8.dp))
     }
 }
 
-@Composable
-private fun BatteryBar(percent: Float) {
-    val accent = LocalAccent.current
-    Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Palette.Raised)) {
-        Box(
-            Modifier
-                .fillMaxWidth(percent / 100f)
-                .fillMaxHeight()
-                .background(if (percent < 20f) SolidColor(Palette.Signal) else accent.brush()),
-        )
-    }
-}
 
 @Composable
-private fun ChargeRow(charge: BatteryReading, capacityWh: Double) {
-    Column {
+fun ChargeRow(charge: BatteryReading, capacityWh: Double, onDelete: () -> Unit) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Remove this charge?",
+            text = "The charge on ${formatTime("EEE d MMM, h:mm a", charge.atMillis)} is removed, with its cost. Battery estimates are worked out again without it. This can't be undone.",
+            confirmLabel = "Remove",
+            onConfirm = onDelete,
+            onDismiss = { confirmDelete = false },
+        )
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 charge.chargedFromPercent?.let { from -> "$from% to ${charge.percent}%" } ?: "Charged to ${charge.percent}%",
@@ -272,21 +292,34 @@ private fun ChargeRow(charge: BatteryReading, capacityWh: Double) {
                 modifier = Modifier.weight(1f),
             )
             charge.chargeCost(capacityWh)?.let { cost ->
-                Text("₹${cost.roundToInt()}", style = numberStyle(20.sp))
+                Text(LocalUnits.current.money(cost), style = numberStyle(20.sp))
             }
         }
+        val currency = LocalUnits.current.currency
         val details = listOfNotNull(
             formatTime("EEE d MMM, h:mm a", charge.atMillis),
             charge.charger,
             charge.chargeKwh(capacityWh)?.let { kwh -> "%.1f kWh".format(kwh) },
-            charge.pricePerUnit?.let { price -> "₹${"%.1f".format(price).removeSuffix(".0")} per unit" },
+            charge.pricePerUnit?.let { price -> "$currency${"%.1f".format(price).removeSuffix(".0")} per unit" },
         )
         Text(details.joinToString(", "), color = Palette.Fog, fontSize = 13.sp)
+    }
+    RoundIconButton(Icons.Filled.Close, "Remove charge", { confirmDelete = true }, diameter = 40.dp, onCard = true)
     }
 }
 
 @Composable
-private fun ReadingRow(reading: BatteryReading, expected: Float?, onDelete: () -> Unit) {
+fun ReadingRow(reading: BatteryReading, expected: Float?, onDelete: () -> Unit) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Remove this reading?",
+            text = "The ${reading.percent}% reading from ${formatTime("EEE d MMM, h:mm a", reading.atMillis)} is removed. Battery estimates are worked out again without it. This can't be undone.",
+            confirmLabel = "Remove",
+            onConfirm = onDelete,
+            onDismiss = { confirmDelete = false },
+        )
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.Bottom) {
@@ -303,8 +336,9 @@ private fun ReadingRow(reading: BatteryReading, expected: Float?, onDelete: () -
                 )
                 if (expected != null) {
                     val difference = reading.percent - expected
+                    val rounded = difference.roundToInt()
                     Text(
-                        "  %+.0f".format(difference),
+                        if (rounded == 0) "  0" else "  %+d".format(rounded),
                         color = if (abs(difference) <= 2f) LocalAccent.current.end else Palette.Signal,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -318,6 +352,6 @@ private fun ReadingRow(reading: BatteryReading, expected: Float?, onDelete: () -
                 fontSize = 12.sp,
             )
         }
-        RoundIconButton(Icons.Filled.Close, "Remove reading", onDelete, diameter = 40.dp, onCard = true)
+        RoundIconButton(Icons.Filled.Close, "Remove reading", { confirmDelete = true }, diameter = 40.dp, onCard = true)
     }
 }

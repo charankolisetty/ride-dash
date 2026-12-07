@@ -1,5 +1,6 @@
 package dev.x47dash
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,7 +52,8 @@ fun TripPlanDialog(
     var batteryText by remember { mutableStateOf("") }
     var returnTrip by remember { mutableStateOf(true) }
     var reservePercent by remember { mutableIntStateOf(15) }
-    val oneWayKm = kmText.toFloatOrNull()?.takeIf { km -> km in 1f..400f }
+    val units = LocalUnits.current
+    val oneWayKm = kmText.toFloatOrNull()?.let { typed -> units.toKm(typed.toDouble()).toFloat() }?.takeIf { km -> km in 1f..400f }
     val typedBattery = batteryText.toIntOrNull()?.takeIf { value -> value in 1..100 }
     val battery = typedBattery?.toFloat() ?: batteryPercentNow
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -70,7 +72,7 @@ fun TripPlanDialog(
                 OutlinedTextField(
                     value = kmText,
                     onValueChange = { typed -> kmText = typed.filter { character -> character.isDigit() || character == '.' }.take(5) },
-                    label = { Text("Distance one way, km") },
+                    label = { Text("Distance one way, ${LocalUnits.current.distanceUnit}") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = fieldColors,
@@ -99,11 +101,11 @@ fun TripPlanDialog(
                 if (oneWayKm != null && battery != null) {
                     val totalKm = if (returnTrip) oneWayKm * 2.0 else oneWayKm.toDouble()
                     val available = battery - reservePercent
-                    Text("Battery needed for ${totalKm.roundToInt()} km", color = Palette.Fog, fontSize = 13.sp)
+                    Text("Battery needed for ${units.distance(totalKm)}", color = Palette.Fog, fontSize = 13.sp)
                     listOf(60, 70, 80, 90, 100).forEach { kmh ->
                         val needed = TripGuard.percentFor(totalKm, kmh.toDouble(), factor, capacityWh)
                         Row(Modifier.fillMaxWidth()) {
-                            Text("At $kmh km/h", color = Palette.Paper, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            Text("At ${units.speed(kmh.toFloat())}", color = Palette.Paper, fontSize = 14.sp, modifier = Modifier.weight(1f))
                             Text(
                                 "${needed.roundToInt()}%",
                                 color = if (needed <= available) Green else Palette.Signal,
@@ -133,18 +135,29 @@ fun TripPlanDialog(
 @Composable
 fun TripStrip(status: TripStatus, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
     val levelColor = status.level.color()
+    val reduceMotion = rememberReduceMotion()
+    val pulse = if (status.level != TripLevel.Comfortable && !reduceMotion) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "trip").animateFloat(
+            0.12f,
+            0.3f,
+            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse),
+            label = "trip pulse",
+        ).value
+    } else {
+        0.14f
+    }
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(levelColor.copy(alpha = 0.14f))
+            .background(levelColor.copy(alpha = pulse))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                "~${status.batteryPercent.roundToInt()}% now, ${status.remainingKm.roundToInt()} km to go",
+                "~${status.batteryPercent.roundToInt()}% now, ${LocalUnits.current.distance(status.remainingKm.toDouble())} to go",
                 color = Palette.Paper,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,

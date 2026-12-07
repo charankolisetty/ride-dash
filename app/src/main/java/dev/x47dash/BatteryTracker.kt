@@ -39,10 +39,8 @@ data class CalibrationResult(val factor: Double, val whPerKm: Double?, val cycle
 
 object BatteryTracker {
     // ponytail: fixed physics guesses for an X47 with one rider; the per rider calibration factor absorbs the error.
-    private const val TOTAL_MASS_KG = 285.0
     private const val ROLLING_RESISTANCE = 0.015
     private const val AIR_DENSITY = 1.18
-    private const val DRAG_AREA_M2 = 0.55
     private const val DRIVE_EFFICIENCY = 0.85
     private const val ELECTRONICS_WATTS = 120.0
     private const val REGEN_RECOVERY = 0.4
@@ -53,11 +51,21 @@ object BatteryTracker {
 
     private fun file(context: Context) = File(context.filesDir, "battery_log.json")
 
-    // The X47 Recon+ pack. Ultraviolette quotes 10.3 kWh for both the Recon and the Recon+.
-    private const val RECON_PLUS_CAPACITY_WH = 10_300.0
+    private const val FALLBACK_CAPACITY_KWH = 10.3
 
-    @Suppress("UNUSED_PARAMETER")
-    fun capacityWh(context: Context) = RECON_PLUS_CAPACITY_WH
+    // ponytail: one shared bike for the physics, set from the rider's profile at start; pass it per call if bikes ever mix.
+    @Volatile
+    private var totalMassKg = 285.0
+
+    @Volatile
+    private var dragAreaM2 = 0.55
+
+    fun useBike(bike: Bike) {
+        totalMassKg = bike.massKg
+        dragAreaM2 = bike.dragArea
+    }
+
+    fun capacityWh(context: Context) = (Bikes.current(context)?.batteryKwh ?: FALLBACK_CAPACITY_KWH) * 1000.0
 
     fun readings(context: Context): List<BatteryReading> = runCatching {
         val array = JSONArray(file(context).readText())
@@ -94,13 +102,16 @@ object BatteryTracker {
         file(context).writeText(array.toString())
     }
 
-    fun add(context: Context, vararg newReadings: BatteryReading) = save(context, readings(context) + newReadings)
+    fun add(context: Context, vararg newReadings: BatteryReading) {
+        save(context, readings(context) + newReadings)
+        BatteryWidget.refresh(context)
+    }
 
     fun delete(context: Context, atMillis: Long) = save(context, readings(context).filterNot { reading -> reading.atMillis == atMillis })
 
     private fun cruisingWatts(kmh: Double): Double {
         val metersPerSecond = kmh / 3.6
-        val force = ROLLING_RESISTANCE * TOTAL_MASS_KG * GRAVITY + 0.5 * AIR_DENSITY * DRAG_AREA_M2 * metersPerSecond * metersPerSecond
+        val force = ROLLING_RESISTANCE * totalMassKg * GRAVITY + 0.5 * AIR_DENSITY * dragAreaM2 * metersPerSecond * metersPerSecond
         return force * metersPerSecond / DRIVE_EFFICIENCY
     }
 
@@ -136,7 +147,7 @@ object BatteryTracker {
         var joules = (cruisingWatts(kmh) + ELECTRONICS_WATTS) * seconds
         val before = previousKmh / 3.6
         val after = kmh / 3.6
-        if (after > before) joules += 0.5 * TOTAL_MASS_KG * (after * after - before * before) / DRIVE_EFFICIENCY * (1 - REGEN_RECOVERY)
+        if (after > before) joules += 0.5 * totalMassKg * (after * after - before * before) / DRIVE_EFFICIENCY * (1 - REGEN_RECOVERY)
         return joules
     }
 

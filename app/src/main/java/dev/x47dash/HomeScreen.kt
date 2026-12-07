@@ -60,7 +60,7 @@ private data class Readiness(val label: String, val ready: Boolean)
 
 /** The screen at rest. Everything scrolls except Start ride, which always stays in reach of the thumb. */
 @Composable
-fun HomeView(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (RideRecord) -> Unit) {
+fun HomeView(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (RideRecord) -> Unit, onOpenReminders: () -> Unit) {
     val nowMillis = rememberNow()
     var refreshKey by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshKey++ }
@@ -83,13 +83,26 @@ fun HomeView(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (Ri
             batteryVersion++
         }
     }
+    var confirmEndTrip by remember { mutableStateOf(false) }
+    if (confirmEndTrip) {
+        ConfirmDialog(
+            title = "End this trip?",
+            text = "The battery check and warnings for this trip stop. Your rides are kept. You can plan a new trip at any time.",
+            confirmLabel = "End trip",
+            onConfirm = {
+                Prefs.setTripPlan(activity, null)
+                batteryVersion++
+            },
+            onDismiss = { confirmEndTrip = false },
+        )
+    }
     var showPlanTrip by remember { mutableStateOf(DevLaunch.open(activity.intent) == "trip") }
     val tripPlan = remember(refreshKey, batteryVersion) { Prefs.tripPlan(activity) }
     val capacityWh = remember { BatteryTracker.capacityWh(activity) }
     val tripStatus = remember(tripPlan, battery) {
         if (tripPlan == null || battery == null) return@remember null
         val rodeKm = rides.filter { ride -> ride.startedAtMillis >= tripPlan.startedAtMillis }.sumOf { ride -> ride.distanceMeters } / 1000
-        TripGuard.status(tripPlan, rodeKm, battery.percentNow.toDouble(), TripGuard.PLANNING_SPEED_KMH, battery.factor, capacityWh)
+        TripGuard.status(tripPlan, rodeKm, battery.percentNow.toDouble(), TripGuard.PLANNING_SPEED_KMH, battery.factor, capacityWh, Units.of(activity))
     }
     if (showPlanTrip) {
         TripPlanDialog(
@@ -118,13 +131,11 @@ fun HomeView(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (Ri
         if (notReady.isNotEmpty()) {
             NavRow(Icons.Filled.Warning, "Finish setup", notReady.joinToString(", "), onOpenSettings)
         }
+        DueRemindersRow(onOpenReminders)
         BatteryBlock(battery) { showLogBattery = true }
         if (tripStatus != null) {
             TripStrip(tripStatus) {
-                ActionPill("End trip", {
-                    Prefs.setTripPlan(activity, null)
-                    batteryVersion++
-                })
+                ActionPill("End trip", { confirmEndTrip = true })
             }
         } else {
             NavRow(Icons.Filled.Explore, "Plan a trip", "Battery check before a long ride, with warnings on the way") { showPlanTrip = true }
@@ -206,22 +217,13 @@ private fun BatteryBlock(battery: BatteryEstimate?, onLogBattery: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             if (battery != null) {
                 Stat("Battery", "~${battery.percentNow.roundToInt()}", "%", Modifier.weight(1f), valueSize = 34.sp)
-                Stat("Range", "~${battery.rangeKm.roundToInt()}", "km", Modifier.weight(1f), valueSize = 34.sp)
+                Stat("Range", "~${LocalUnits.current.distanceValue(battery.rangeKm.toDouble()).roundToInt()}", LocalUnits.current.distanceUnit, Modifier.weight(1f), valueSize = 34.sp)
             } else {
                 Text("Log your battery % to see range.", color = Palette.Fog, fontSize = 15.sp, modifier = Modifier.weight(1f))
             }
             ActionPill("Log", onLogBattery)
         }
-        if (battery != null) {
-            Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Raised)) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(battery.percentNow / 100f)
-                        .fillMaxHeight()
-                        .background(if (battery.percentNow < 20f) SolidColor(Palette.Signal) else accent.brush()),
-                )
-            }
-        }
+        if (battery != null) BatteryBar(battery.percentNow)
     }
 }
 
@@ -255,8 +257,8 @@ private fun LastRideBlock(ride: RideRecord, onOpen: () -> Unit) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.Fog)
         }
         Row(Modifier.fillMaxWidth()) {
-            Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f), valueSize = 24.sp)
-            Stat("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h", Modifier.weight(1.2f), valueSize = 24.sp)
+            Stat("Distance", LocalUnits.current.distanceNumber(ride.distanceMeters / 1000), LocalUnits.current.distanceUnit, Modifier.weight(1f), valueSize = 24.sp)
+            Stat("Top speed", LocalUnits.current.speedValue(ride.topSpeedKmh).roundToInt().toString(), LocalUnits.current.speedUnit, Modifier.weight(1.2f), valueSize = 24.sp)
             val minutes = ride.durationMillis / 60_000
             if (ride.phoneInHolder) {
                 Stat("Max lean", "${maxOf(ride.maxLeanLeft, ride.maxLeanRight).roundToInt()}°", modifier = Modifier.weight(1f), valueSize = 24.sp)

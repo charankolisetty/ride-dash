@@ -40,6 +40,12 @@ import kotlin.math.roundToInt
 
 private const val PLAUSIBLE_LEAN_DEGREES = 55f
 private const val PLAUSIBLE_G_FORCE = 1.5f
+private const val LEAN_EXPLAINED =
+    "How far the bike tipped over in a corner. It is worked out from how fast you were turning and your speed, using the phone's motion sensors, and checked against the turn GPS saw. It is only right when the phone is fixed in a holder. Most street riding stays under 30 degrees."
+private const val FORCES_EXPLAINED =
+    "1 G is the pull of gravity. Accelerating and braking come from how quickly your GPS speed changed, so they work with the phone anywhere. Cornering comes from the motion sensors and needs a holder. Hard braking on a street bike is around 0.8 G."
+private const val BATTERY_EXPLAINED =
+    "An estimate, not a reading from the bike. The app models the energy your speeds needed, then scales it by how far off its past estimates were from the battery % you logged."
 private const val NOT_IN_HOLDER = "The phone was not in a holder, so lean is rough and is left out of your bests."
 
 /**
@@ -76,7 +82,7 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
     val heroRow = @Composable {
         val (time, timeUnit) = durationParts(ride.durationMillis)
         Row(Modifier.fillMaxWidth()) {
-            Stat("Distance", "%.1f".format(ride.distanceMeters / 1000), "km", Modifier.weight(1f), valueSize = 34.sp)
+            Stat("Distance", LocalUnits.current.distanceNumber(ride.distanceMeters / 1000), LocalUnits.current.distanceUnit, Modifier.weight(1f), valueSize = 34.sp)
             Stat("Ride time", time, timeUnit, Modifier.weight(1f), valueSize = 34.sp)
             Stat("Battery", "~%.0f".format(batteryPercent), "%", Modifier.weight(0.8f), valueSize = 34.sp)
         }
@@ -87,8 +93,8 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
         Section("Speed", Icons.Filled.Speed) {
             StatGrid(
                 listOf(
-                    Triple("Top speed", ride.topSpeedKmh.roundToInt().toString(), "km/h"),
-                    Triple("Average moving", "$averageKmh", "km/h"),
+                    Triple("Top speed", LocalUnits.current.speedValue(ride.topSpeedKmh).roundToInt().toString(), LocalUnits.current.speedUnit),
+                    Triple("Average moving", "${LocalUnits.current.speedValue(averageKmh.toFloat()).roundToInt()}", LocalUnits.current.speedUnit),
                     Triple("0 to 60", secondsText(ride.bestZeroTo60), ride.bestZeroTo60?.let { "s" }),
                     Triple("0 to 100", secondsText(ride.bestZeroTo100), ride.bestZeroTo100?.let { "s" }),
                 ),
@@ -106,7 +112,7 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
                 ),
             )
         }
-        Section("Lean", Icons.Filled.Rotate90DegreesCcw) {
+        Section("Lean", Icons.Filled.Rotate90DegreesCcw, trailing = { InfoButton("Lean angle", LEAN_EXPLAINED) }) {
             StatGrid(
                 listOf(
                     Triple("Max left", "${ride.maxLeanLeft.roundToInt()}°", null),
@@ -115,7 +121,7 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
             )
             if (!ride.phoneInHolder) Text(NOT_IN_HOLDER, color = Palette.Fog, fontSize = 13.sp)
         }
-        Section("Forces", Icons.Filled.OpenWith) {
+        Section("Forces", Icons.Filled.OpenWith, trailing = { InfoButton("G force", FORCES_EXPLAINED) }) {
             StatGrid(gForceStats(ride))
             Text(
                 if (ride.phoneInHolder) "1 G is the pull of gravity. Hard braking on a street bike is around 0.8 G."
@@ -124,12 +130,12 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
                 fontSize = 13.sp,
             )
         }
-        Section("Battery", Icons.Filled.BatteryChargingFull) {
+        Section("Battery", Icons.Filled.BatteryChargingFull, trailing = { InfoButton("Battery used", BATTERY_EXPLAINED) }) {
             StatGrid(
                 listOf(
                     Triple("Used", "~%.1f".format(batteryPercent), "%"),
                     Triple("Energy", "~${energyWh.roundToInt()}", "Wh"),
-                    Triple("Per km", if (ride.distanceMeters > 100) "~${(energyWh / (ride.distanceMeters / 1000)).roundToInt()}" else "N/A", "Wh/km"),
+                    Triple("Per ${LocalUnits.current.distanceUnit}", if (ride.distanceMeters > 100) "~${(energyWh / LocalUnits.current.distanceValue(ride.distanceMeters / 1000)).roundToInt()}" else "N/A", "Wh/${LocalUnits.current.distanceUnit}"),
                 ),
             )
             Text("Estimated from your speed, tuned to your logged battery readings.", color = Palette.Fog, fontSize = 13.sp)

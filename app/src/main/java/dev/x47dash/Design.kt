@@ -61,23 +61,73 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.cos
 
+/** One look of the app. Void is the background, Paper the main text, Fog the quiet text. */
+data class ColorSet(
+    val isDark: Boolean,
+    val void: Color,
+    val graphite: Color,
+    val graphiteLine: Color,
+    val raised: Color,
+    val edge: Color,
+    val fog: Color,
+    val paper: Color,
+    val signal: Color,
+    val routeStart: Color,
+    val routeEnd: Color,
+)
+
+val DarkColors = ColorSet(
+    isDark = true,
+    void = Color(0xFF000000),
+    graphite = Color(0xFF15151C),
+    graphiteLine = Color(0xFF282833),
+    raised = Color(0xFF2B2B37),
+    edge = Color(0x24FFFFFF),
+    fog = Color(0xFF9A9AA8),
+    paper = Color(0xFFF2F2F5),
+    signal = Color(0xFFFF5A4E),
+    routeStart = Color(0xFF3DDC84),
+    routeEnd = Color(0xFFFF5A4E),
+)
+
+// High contrast for direct sunlight: near black text on white, quiet text still above 7:1.
+val LightColors = ColorSet(
+    isDark = false,
+    void = Color(0xFFFFFFFF),
+    graphite = Color(0xFFF1F2F5),
+    graphiteLine = Color(0xFFD5D8DF),
+    raised = Color(0xFFE3E5EA),
+    edge = Color(0x29000000),
+    fog = Color(0xFF4E515C),
+    paper = Color(0xFF0B0C10),
+    signal = Color(0xFFC62828),
+    routeStart = Color(0xFF15924A),
+    routeEnd = Color(0xFFD62B1E),
+)
+
 object Palette {
-    val Void = Color(0xFF000000)
-    val RouteStart = Color(0xFF3DDC84)
-    val RouteEnd = Color(0xFFFF5A4E)
-    val Graphite = Color(0xFF15151C)
-    val GraphiteLine = Color(0xFF282833)
-    val Raised = Color(0xFF2B2B37)
-    val Edge = Color(0x24FFFFFF)
-    val Fog = Color(0xFF9A9AA8)
-    val Paper = Color(0xFFF2F2F5)
-    val Signal = Color(0xFFFF5A4E)
+    var colors by mutableStateOf(DarkColors)
+    val Void get() = colors.void
+    val RouteStart get() = colors.routeStart
+    val RouteEnd get() = colors.routeEnd
+    val Graphite get() = colors.graphite
+    val GraphiteLine get() = colors.graphiteLine
+    val Raised get() = colors.raised
+    val Edge get() = colors.edge
+    val Fog get() = colors.fog
+    val Paper get() = colors.paper
+    val Signal get() = colors.signal
 }
+
+enum class ThemeMode(val label: String) { Dark("Dark"), Light("Light"), Auto("Auto by light"), System("Phone setting") }
 
 data class Accent(val name: String, val start: Color, val end: Color) {
     fun brush() = Brush.horizontalGradient(listOf(start, end))
 
     fun dimmed() = copy(start = lerp(start, Color.Black, 0.35f), end = lerp(end, Color.Black, 0.35f))
+
+    /** Darker ends, so accent text and gradients still read on a white background. */
+    fun forLight() = copy(start = lerp(start, Color.Black, 0.15f), end = lerp(end, Color.Black, 0.5f))
 }
 
 val ACCENTS = listOf(
@@ -89,6 +139,16 @@ val ACCENTS = listOf(
 )
 
 val LocalAccent = staticCompositionLocalOf { ACCENTS.first() }
+
+/** The fixed accents plus one taken from the wallpaper (Material You). */
+@Composable
+fun availableAccents(): List<Accent> {
+    val context = LocalContext.current
+    return remember {
+        val wallpaper = androidx.compose.material3.dynamicDarkColorScheme(context)
+        ACCENTS + Accent("Wallpaper", wallpaper.primary, wallpaper.tertiary)
+    }
+}
 
 private val condensedName = DeviceFontFamilyName("sans-serif-condensed")
 

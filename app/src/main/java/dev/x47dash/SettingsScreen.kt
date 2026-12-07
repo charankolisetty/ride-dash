@@ -39,21 +39,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.lifecycle.Lifecycle
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.LifecycleEventEffect
 
-private data class SetupCheck(
+data class SetupCheck(
     val title: String,
     val detail: String,
     val isDone: Boolean?,
     val action: () -> Unit,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     activity: MainActivity,
     accentIndex: Int,
     onAccentChange: (Int) -> Unit,
+    themeMode: ThemeMode,
+    onThemeChange: (ThemeMode) -> Unit,
+    onOpenReminders: () -> Unit,
     onBack: () -> Unit,
 ) {
     val accent = LocalAccent.current
@@ -64,6 +72,12 @@ fun SettingsScreen(
     var orientation by remember { mutableStateOf(Prefs.orientation(activity)) }
     var speedAlertKmh by remember { mutableIntStateOf(Prefs.speedAlertKmh(activity)) }
     val checks = remember(refreshKey) { setupChecks(activity) }
+    var bikeVersion by remember { mutableIntStateOf(0) }
+    val bike = remember(bikeVersion) { Bikes.current(activity) }
+    var showBike by remember { mutableStateOf(false) }
+    var useMiles by remember { mutableStateOf(Prefs.useMiles(activity)) }
+    var currency by remember { mutableStateOf(Prefs.currency(activity)) }
+    if (showBike) BikeDialog(onDismiss = { showBike = false }, onSaved = { showBike = false; bikeVersion++ })
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -71,9 +85,27 @@ fun SettingsScreen(
     ) {
         ScreenHeader("Settings", onBack)
 
+        NavRow(
+            Icons.Filled.TwoWheeler,
+            bike?.name ?: "Choose your bike",
+            bike?.let { chosen -> "${"%.1f".format(chosen.batteryKwh)} kWh battery. Tap to change." } ?: "Sets the battery size and chargers.",
+        ) { showBike = true }
+        NavRow(Icons.Filled.Build, "Service reminders", "Tyres, brakes and checks, by distance or date", onOpenReminders)
+
+        SectionTitle("Units")
+        OptionPills(listOf(false, true), useMiles, { miles -> if (miles) "Miles" else "Kilometres" }) { miles ->
+            useMiles = miles
+            Prefs.setUseMiles(activity, miles)
+        }
+        OptionPills(CURRENCIES, currency, { symbol -> symbol }) { symbol ->
+            currency = symbol
+            Prefs.setCurrency(activity, symbol)
+        }
+        Text("Currency is used for charging costs.", color = Palette.Fog, fontSize = 14.sp)
+
         SectionTitle("Colour")
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            ACCENTS.forEachIndexed { index, option ->
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            availableAccents().forEachIndexed { index, option ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         Modifier
@@ -88,6 +120,19 @@ fun SettingsScreen(
             }
         }
 
+        SectionTitle("Theme")
+        OptionPills(ThemeMode.entries, themeMode, { mode -> mode.label }, onThemeChange)
+        Text(
+            when (themeMode) {
+                ThemeMode.Dark -> "Black background. Easiest on the eyes at night."
+                ThemeMode.Light -> "Black text on white. Easiest to read in direct sunlight."
+                ThemeMode.Auto -> "Switches to the light look in bright daylight and back to dark in the shade, using the phone's light sensor."
+                ThemeMode.System -> "Follows the phone's own dark theme setting."
+            },
+            color = Palette.Fog,
+            fontSize = 14.sp,
+        )
+
         SectionTitle("Screen")
         OptionPills(ScreenOrientation.entries, orientation, { option -> option.label }) { option ->
             orientation = option
@@ -97,11 +142,11 @@ fun SettingsScreen(
         Text("Landscape keeps the dashboard sideways even when auto rotate is off.", color = Palette.Fog, fontSize = 14.sp)
 
         SectionTitle("Speed alert")
-        OptionPills(SPEED_ALERT_OPTIONS, speedAlertKmh, { kmh -> if (kmh == 0) "Off" else "$kmh" }) { kmh ->
+        OptionPills(SPEED_ALERT_OPTIONS, speedAlertKmh, { kmh -> if (kmh == 0) "Off" else if (useMiles) "${Units(true, currency).speedValue(kmh.toFloat()).roundToInt()}" else "$kmh" }) { kmh ->
             speedAlertKmh = kmh
             Prefs.setSpeedAlertKmh(activity, kmh)
         }
-        Text("Above this speed, in km/h, the ring turns red and a chime plays once.", color = Palette.Fog, fontSize = 14.sp)
+        Text("Above this speed, in ${if (useMiles) "mph" else "km/h"}, the ring turns red and a chime plays once.", color = Palette.Fog, fontSize = 14.sp)
 
         SectionTitle("Ride start")
         Row(
@@ -164,10 +209,16 @@ fun SettingsScreen(
 
         SectionTitle("Setup")
         checks.forEach { check -> SetupRow(check) }
+
+        SectionTitle("Your data")
+        BackupSection(activity)
+
+        AboutSection()
     }
 }
 
 private val SPEED_ALERT_OPTIONS = listOf(0, 60, 80, 100, 120)
+private val CURRENCIES = listOf("₹", "$", "€", "£")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -203,7 +254,7 @@ fun SectionTitle(title: String) {
 }
 
 @Composable
-private fun SetupRow(check: SetupCheck) {
+fun SetupRow(check: SetupCheck) {
     val accent = LocalAccent.current
     Row(
         Modifier
@@ -235,7 +286,7 @@ private fun SetupRow(check: SetupCheck) {
     }
 }
 
-private fun setupChecks(activity: MainActivity): List<SetupCheck> = listOf(
+fun setupChecks(activity: MainActivity): List<SetupCheck> = listOf(
     SetupCheck(
         title = "Location",
         detail = "Speed, distance, lean angle and your route.",
@@ -256,13 +307,13 @@ private fun setupChecks(activity: MainActivity): List<SetupCheck> = listOf(
     ),
     SetupCheck(
         title = "Xiaomi autostart",
-        detail = "Turn on Autostart for X47 Dash so it is ready for the charger after the phone restarts.",
+        detail = "Turn on Autostart for $APP_NAME so it is ready for the charger after the phone restarts.",
         isDone = null,
         action = { activity.openMiuiAutostart() },
     ),
     SetupCheck(
         title = "Split screen",
-        detail = "Puts the dashboard and Google Maps side by side when a ride starts. Turn on X47 Dash split screen in Accessibility.",
+        detail = "Puts the dashboard and Google Maps side by side when a ride starts. Turn on $APP_NAME split screen in Accessibility.",
         isDone = SplitScreenService.isEnabled,
         action = { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
     ),

@@ -76,6 +76,7 @@ object RideStore {
         }
         json.put("samples", samples)
         File(folder(context), "${record.startedAtMillis}.json").writeText(json.toString())
+        BatteryWidget.refresh(context)
     }
 
     fun delete(context: Context, startedAtMillis: Long) {

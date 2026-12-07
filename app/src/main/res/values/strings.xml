@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">X47 Dash</string>
-    <string name="split_screen_label">X47 Dash split screen</string>
-    <string name="split_screen_description">Puts X47 Dash and Google Maps side by side when a ride starts. It does not read anything on your screen.</string>
+    <string name="app_name">Ride Dash</string>
+    <string name="split_screen_label">Ride Dash split screen</string>
+    <string name="split_screen_description">Puts Ride Dash and Google Maps side by side when a ride starts. It does not read anything on your screen.</string>
+    <string name="widget_label">Battery and range</string>
+    <string name="widget_description">Estimated battery % and range for your bike.</string>
 </resources>

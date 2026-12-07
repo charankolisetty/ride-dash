@@ -4,8 +4,8 @@ import android.content.Intent
 
 /**
  * Launch extras for checking screens from a laptop, since MIUI blocks injected taps:
- * adb shell am start -n dev.x47dash/.MainActivity --es open settings|charging|ride|summary|riding|log|trip
- * --es tab Rides --es orientation landscape. "riding" shows the ride screen with sample numbers; nothing is recorded.
+ * adb shell am start -n dev.x47dash/.MainActivity --es open settings|charging|reminders|onboarding|readings|charges|alerts|months|ride|summary|riding|log|trip
+ * --es tab Rides --es orientation landscape --es theme Light. "riding" shows the ride screen with sample numbers; nothing is recorded.
  */
 object DevLaunch {
     fun open(intent: Intent?): String? = intent?.getStringExtra("open")

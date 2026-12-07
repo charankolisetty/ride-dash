@@ -56,6 +56,10 @@ object Prefs {
 
     fun accentIndex(context: Context) = store(context).getInt("accent", 0)
 
+    fun themeMode(context: Context) = ThemeMode.entries.getOrElse(store(context).getInt("theme_mode", 0)) { ThemeMode.Dark }
+
+    fun setThemeMode(context: Context, mode: ThemeMode) = store(context).edit().putInt("theme_mode", mode.ordinal).apply()
+
     fun setAccentIndex(context: Context, index: Int) = store(context).edit().putInt("accent", index).apply()
 
     fun autoStart(context: Context) = store(context).getBoolean("auto_start", true)
@@ -91,6 +95,38 @@ object Prefs {
         }
         editor.apply()
     }
+
+    fun bikeChoice(context: Context): BikeChoice? {
+        val prefs = store(context)
+        val modelId = prefs.getString("bike_model", null) ?: return null
+        return BikeChoice(
+            modelId = modelId,
+            variantId = prefs.getString("bike_variant", null),
+            customName = prefs.getString("bike_custom_name", null),
+            customKwh = prefs.getFloat("bike_custom_kwh", 0f).takeIf { kwh -> kwh > 0f }?.toDouble(),
+        )
+    }
+
+    fun setBikeChoice(context: Context, choice: BikeChoice) {
+        store(context).edit()
+            .putString("bike_model", choice.modelId)
+            .putString("bike_variant", choice.variantId)
+            .putString("bike_custom_name", choice.customName)
+            .putFloat("bike_custom_kwh", choice.customKwh?.toFloat() ?: 0f)
+            .apply()
+    }
+
+    fun onboarded(context: Context) = store(context).getBoolean("onboarded", false)
+
+    fun setOnboarded(context: Context) = store(context).edit().putBoolean("onboarded", true).apply()
+
+    fun useMiles(context: Context) = store(context).getBoolean("use_miles", false)
+
+    fun setUseMiles(context: Context, miles: Boolean) = store(context).edit().putBoolean("use_miles", miles).apply()
+
+    fun currency(context: Context) = store(context).getString("currency", "₹") ?: "₹"
+
+    fun setCurrency(context: Context, symbol: String) = store(context).edit().putString("currency", symbol).apply()
 
     fun phoneInHolder(context: Context) = store(context).getBoolean("phone_in_holder", false)
 

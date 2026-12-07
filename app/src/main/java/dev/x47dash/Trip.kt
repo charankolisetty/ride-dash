@@ -32,7 +32,15 @@ object TripGuard {
     fun keepUnderKmh(km: Double, availablePercent: Double, factor: Double, capacityWh: Double): Int? =
         SPEEDS_FASTEST_FIRST.firstOrNull { kmh -> percentFor(km, kmh.toDouble(), factor, capacityWh) <= availablePercent }
 
-    fun status(plan: TripPlan, rodeKm: Double, batteryPercent: Double, paceKmh: Double, factor: Double, capacityWh: Double): TripStatus {
+    fun status(
+        plan: TripPlan,
+        rodeKm: Double,
+        batteryPercent: Double,
+        paceKmh: Double,
+        factor: Double,
+        capacityWh: Double,
+        units: Units = Units(miles = false, currency = "₹"),
+    ): TripStatus {
         val remaining = max(0.0, plan.totalKm - rodeKm)
         val needed = percentFor(remaining, paceKmh, factor, capacityWh)
         val spare = batteryPercent - needed - plan.reservePercent
@@ -48,8 +56,8 @@ object TripGuard {
             remaining <= 0.0 -> "Trip distance reached."
             level == TripLevel.Short && onWayOut -> "Not enough battery for the way back. Charge at the destination before you return."
             level == TripLevel.Short -> "Not enough battery to finish. Find a charger before you go further."
-            level == TripLevel.Tight -> "Tight. Keep under $keepUnder km/h to finish with ${plan.reservePercent}% left."
-            else -> "On track, about ${spare.roundToInt()}% spare at ${paceKmh.roundToInt()} km/h."
+            level == TripLevel.Tight -> "Tight. Keep under ${units.speed(keepUnder!!.toFloat())} to finish with ${plan.reservePercent}% left."
+            else -> "On track, about ${spare.roundToInt()}% spare at ${units.speed(paceKmh.toFloat())}."
         }
         return TripStatus(
             rodeKm = rodeKm.toFloat(),

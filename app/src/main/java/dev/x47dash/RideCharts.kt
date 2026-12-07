@@ -92,7 +92,7 @@ fun RideGraphs(ride: RideRecord, modifier: Modifier = Modifier) {
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Readout(cursorIndex?.let(points::get), hasLean)
-        Text("Speed, km/h", color = Palette.Paper, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text("Speed, ${LocalUnits.current.speedUnit}", color = Palette.Paper, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         SpeedChart(points, smoothedSpeeds, lastSecond, cursorIndex, showTimeAxis = !hasLean) { fraction -> cursorFraction = fraction }
         if (hasLean) {
             Text("Lean", color = Palette.Paper, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -123,7 +123,7 @@ private fun Readout(point: ChartPoint?, hasLean: Boolean) {
             return@Row
         }
         Stat("At", elapsedText(point.seconds), modifier = Modifier.weight(1f), valueSize = 20.sp)
-        Stat("Speed", "${point.speedKmh.roundToInt()}", "km/h", Modifier.weight(1f), valueSize = 20.sp)
+        Stat("Speed", "${LocalUnits.current.speedValue(point.speedKmh).roundToInt()}", LocalUnits.current.speedUnit, Modifier.weight(1f), valueSize = 20.sp)
         if (hasLean) Stat("Lean", leanWords(point.leanDegrees ?: 0f), modifier = Modifier.weight(1.2f), valueSize = 20.sp)
     }
 }

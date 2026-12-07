@@ -60,7 +60,7 @@ fun RouteMap(route: List<RoutePoint>, modifier: Modifier, interactive: Boolean) 
                 }
                 MapView(context).apply {
                     setTileSource(TileSourceFactory.MAPNIK)
-                    overlayManager.tilesOverlay.setColorFilter(NightMapFilter)
+                    if (Palette.colors.isDark) overlayManager.tilesOverlay.setColorFilter(NightMapFilter)
                     overlayManager.tilesOverlay.loadingBackgroundColor = Palette.Graphite.toArgb()
                     overlayManager.tilesOverlay.loadingLineColor = Palette.Graphite.toArgb()
                     isTilesScaledToDpi = true

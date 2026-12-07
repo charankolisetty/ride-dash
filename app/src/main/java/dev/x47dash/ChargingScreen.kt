@@ -28,16 +28,6 @@ import kotlin.math.roundToInt
  * [minutesFor20To80] is Ultraviolette's published 20 to 80% time for the Recon+, except where [isEstimate].
  * Supernova stations are not paid per unit, so they never ask for a price.
  */
-data class Charger(val name: String, val minutesFor20To80: Int, val note: String, val isEstimate: Boolean = false) {
-    val paidPerUnit get() = !name.startsWith("Supernova")
-}
-
-val CHARGERS = listOf(
-    Charger("Boost", 120, "Your Recon+ charging at 3.2 kW, with the boost charger and the bike's own charger together."),
-    Charger("Supernova 6 kW", 120, "A rough guess. The station and the bike set the real speed.", isEstimate = true),
-    Charger("Supernova 12 kW", 60, "Fast DC charging at Ultraviolette stations."),
-)
-
 object ChargeMath {
     // ponytail: linear proration of the 20 to 80% figure; real charging slows above 80%, so the top end reads optimistic.
     fun minutes(charger: Charger, fromPercent: Int, toPercent: Int) =
@@ -47,13 +37,17 @@ object ChargeMath {
         capacityWh / 1000 * (toPercent - fromPercent).coerceAtLeast(0) / 100
 }
 
+private val FALLBACK_CHARGER = Charger("home", "Home charger", 300, "No bike chosen, so this assumes a 1.3 kW charger.", isEstimate = true)
+
+fun bikeChargers(context: android.content.Context) = Bikes.current(context)?.chargers?.ifEmpty { null } ?: listOf(FALLBACK_CHARGER)
+
 fun durationWords(minutes: Int) = if (minutes >= 60) "${minutes / 60} h ${"%02d".format(minutes % 60)} min" else "$minutes min"
 
 @Composable
-fun ChargerPicker(selected: Charger, onSelect: (Charger) -> Unit) {
+fun ChargerPicker(chargers: List<Charger>, selected: Charger, onSelect: (Charger) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Charger", color = Palette.Fog, fontSize = 13.sp)
-        OptionPills(CHARGERS, selected, Charger::name, onSelect)
+        OptionPills(chargers, selected, Charger::name, onSelect)
     }
 }
 
@@ -72,7 +66,8 @@ fun ChargingScreen(activity: MainActivity, onBack: () -> Unit) {
     val estimate = remember { BatteryTracker.estimate(activity, RideStore.loadAll(activity)) }
     var fromText by remember { mutableStateOf(estimate?.percentNow?.roundToInt()?.toString() ?: "") }
     var toPercent by remember { mutableIntStateOf(100) }
-    var charger by remember { mutableStateOf(CHARGERS.first()) }
+    val chargers = remember { bikeChargers(activity) }
+    var charger by remember { mutableStateOf(chargers.first()) }
     var priceText by remember { mutableStateOf("") }
     val fromPercent = percentOrNull(fromText)
     val price = priceText.toFloatOrNull()
@@ -87,14 +82,14 @@ fun ChargingScreen(activity: MainActivity, onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 NumberField(fromText, { typed -> fromText = typed.take(3) }, "Battery now %", Modifier.weight(1f))
                 if (charger.paidPerUnit) {
-                    NumberField(priceText, { typed -> priceText = typed }, "₹ per unit", Modifier.weight(1f), decimal = true)
+                    NumberField(priceText, { typed -> priceText = typed }, "${LocalUnits.current.currency} per unit", Modifier.weight(1f), decimal = true)
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Charge to", color = Palette.Fog, fontSize = 13.sp)
                 OptionPills(listOf(80, 90, 100), toPercent, { percent -> "$percent%" }) { percent -> toPercent = percent }
             }
-            ChargerPicker(charger) { chosen -> charger = chosen }
+            ChargerPicker(chargers, charger) { chosen -> charger = chosen }
             Text(charger.note, color = Palette.Fog, fontSize = 13.sp)
         }
 
@@ -111,10 +106,10 @@ fun ChargingScreen(activity: MainActivity, onBack: () -> Unit) {
                     ResultRow("Ready by", "${formatTime("h:mm a", System.currentTimeMillis() + minutes * 60_000L)} if you plug in now")
                     when {
                         !charger.paidPerUnit -> ResultRow("Cost", "Paid at the Supernova station, not per unit")
-                        price != null -> ResultRow("Cost", "₹${(kwh * price).roundToInt()} for ${"%.1f".format(kwh)} units at ₹$priceText per unit")
+                        price != null -> ResultRow("Cost", "${LocalUnits.current.money(kwh * price)} for ${"%.1f".format(kwh)} units at ${LocalUnits.current.currency}$priceText per unit")
                         else -> ResultRow("Cost", "Enter the price per unit to see it")
                     }
-                    estimate?.let { known -> ResultRow("Range after", "About ${(capacityWh * toPercent / 100 / known.whPerKm).roundToInt()} km") }
+                    estimate?.let { known -> ResultRow("Range after", "About ${LocalUnits.current.distance(capacityWh * toPercent / 100 / known.whPerKm)}") }
                 }
             }
         }

@@ -12,8 +12,8 @@ android {
         applicationId = "dev.x47dash"
         minSdk = 31
         targetSdk = 31
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
     }
 
     buildTypes {
@@ -57,4 +57,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.5")
     implementation("org.osmdroid:osmdroid-android:6.1.18")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
