@@ -129,7 +129,7 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
                 listOf(
                     Triple("Used", "~%.1f".format(batteryPercent), "%"),
                     Triple("Energy", "~${energyWh.roundToInt()}", "Wh"),
-                    Triple("Per km", if (ride.distanceMeters > 100) "~${(energyWh / (ride.distanceMeters / 1000)).roundToInt()}" else "—", "Wh/km"),
+                    Triple("Per km", if (ride.distanceMeters > 100) "~${(energyWh / (ride.distanceMeters / 1000)).roundToInt()}" else "N/A", "Wh/km"),
                 ),
             )
             Text("Estimated from your speed, tuned to your logged battery readings.", color = Palette.Fog, fontSize = 13.sp)

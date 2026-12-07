@@ -87,7 +87,7 @@ import kotlin.math.sin
 private const val MAX_RING_SPEED_KMH = 160f
 private const val LAUNCH_FLASH_MILLIS = 6_000L
 private const val HOLD_TO_END_MILLIS = 1_200
-private const val EMPTY_VALUE = "—"
+private const val EMPTY_VALUE = "N/A"
 private val COMPASS_POINTS = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 @Composable

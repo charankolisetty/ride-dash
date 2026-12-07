@@ -63,6 +63,8 @@ import kotlin.math.cos
 
 object Palette {
     val Void = Color(0xFF000000)
+    val RouteStart = Color(0xFF3DDC84)
+    val RouteEnd = Color(0xFFFF5A4E)
     val Graphite = Color(0xFF15151C)
     val GraphiteLine = Color(0xFF282833)
     val Raised = Color(0xFF2B2B37)
@@ -244,9 +246,10 @@ fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, 
                 "Offline, route shape only",
                 color = Palette.Fog,
                 fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
+        RouteLegend(Modifier.align(Alignment.BottomStart).padding(10.dp))
         if (expandable) {
             Box(Modifier.matchParentSize().clickable(onClickLabel = "Open map full screen") { fullScreen = true })
             Box(
@@ -265,6 +268,7 @@ fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, 
                 } else {
                     BasicRouteTrace(route, Modifier.fillMaxSize().padding(24.dp))
                 }
+                RouteLegend(Modifier.align(Alignment.BottomStart).padding(16.dp))
                 RoundIconButton(
                     Icons.Filled.Close,
                     "Close map",
@@ -274,6 +278,21 @@ fun RouteTrace(route: List<RoutePoint>, modifier: Modifier, height: Dp? = null, 
                     onCard = true,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun RouteLegend(modifier: Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(12.dp)).background(Palette.Void.copy(alpha = 0.7f)).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf("Start" to Palette.RouteStart, "End" to Palette.RouteEnd).forEachIndexed { index, (label, color) ->
+            if (index > 0) Spacer(Modifier.width(14.dp))
+            Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = Palette.Paper, fontSize = 12.sp)
         }
     }
 }
@@ -316,7 +335,10 @@ fun BasicRouteTrace(route: List<RoutePoint>, modifier: Modifier) {
             Brush.linearGradient(listOf(accent.start, accent.end), Offset.Zero, Offset(size.width, size.height)),
             style = Stroke(4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
-        drawCircle(Palette.Paper, 5.dp.toPx(), toOffset(route.first()))
-        drawCircle(accent.end, 5.dp.toPx(), toOffset(route.last()))
+        // End goes under start and larger, so a ride that ends where it began shows a red ring round a green dot.
+        drawCircle(Palette.Void, 8.dp.toPx(), toOffset(route.last()))
+        drawCircle(Palette.RouteEnd, 6.5.dp.toPx(), toOffset(route.last()))
+        drawCircle(Palette.Void, 5.5.dp.toPx(), toOffset(route.first()))
+        drawCircle(Palette.RouteStart, 4.dp.toPx(), toOffset(route.first()))
     }
 }

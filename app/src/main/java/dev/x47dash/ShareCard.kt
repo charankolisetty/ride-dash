@@ -71,8 +71,8 @@ object ShareCard {
             "Ride time" to "${ride.durationMillis / 60_000} min",
             "Top speed" to "${ride.topSpeedKmh.roundToInt()} km/h",
             "Average" to "$averageKmh km/h",
-            "Max lean" to (maxLean?.let { lean -> "${lean.roundToInt()}°" } ?: "—"),
-            "0 to 60" to (ride.bestZeroTo60?.let { seconds -> "%.1f s".format(seconds) } ?: "—"),
+            "Max lean" to (maxLean?.let { lean -> "${lean.roundToInt()}°" } ?: "N/A"),
+            "0 to 60" to (ride.bestZeroTo60?.let { seconds -> "%.1f s".format(seconds) } ?: "N/A"),
         )
         val labelPaint = paint(34f, Palette.Fog, regular)
         val valuePaint = paint(70f, Palette.Paper, numbers)

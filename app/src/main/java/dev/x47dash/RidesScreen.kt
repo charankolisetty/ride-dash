@@ -224,7 +224,7 @@ private fun BestRow(icon: ImageVector, label: String, best: Best?, unit: String?
             Text(format(best.value), style = numberStyle(24.sp))
             if (unit != null) Text(" $unit", color = Palette.Fog, fontSize = 14.sp)
         } else {
-            Text("—", color = Palette.Fog, fontSize = 18.sp)
+            Text("N/A", color = Palette.Fog, fontSize = 18.sp)
         }
     }
 }

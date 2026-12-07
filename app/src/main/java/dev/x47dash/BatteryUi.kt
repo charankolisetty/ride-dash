@@ -211,7 +211,7 @@ fun BatteryScreen(activity: MainActivity, onOpenCharging: () -> Unit) {
         Section("How your riding uses battery", Icons.AutoMirrored.Filled.TrendingUp) {
             StatGrid(
                 listOf(
-                    Triple("Your use", calibration.whPerKm?.roundToInt()?.toString() ?: "—", calibration.whPerKm?.let { "Wh/km" }),
+                    Triple("Your use", calibration.whPerKm?.roundToInt()?.toString() ?: "N/A", calibration.whPerKm?.let { "Wh/km" }),
                     Triple("Learned from", "${calibration.cycles}", if (calibration.cycles == 1) "cycle" else "cycles"),
                 ),
             )

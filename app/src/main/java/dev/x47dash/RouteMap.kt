@@ -127,17 +127,17 @@ private fun addRoute(mapView: MapView, route: List<RoutePoint>, accent: Accent, 
         }
     )
 
-    mapView.overlays.add(endpoint(mapView, geoPoints.first(), Palette.Paper, density))
-    mapView.overlays.add(endpoint(mapView, geoPoints.last(), accent.end, density))
+    mapView.overlays.add(endpoint(mapView, geoPoints.last(), Palette.RouteEnd, density, sizeDp = 20))
+    mapView.overlays.add(endpoint(mapView, geoPoints.first(), Palette.RouteStart, density, sizeDp = 14))
 }
 
-private fun endpoint(mapView: MapView, position: GeoPoint, color: Color, density: Float) = Marker(mapView).apply {
+private fun endpoint(mapView: MapView, position: GeoPoint, color: Color, density: Float, sizeDp: Int) = Marker(mapView).apply {
     this.position = position
     icon = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(color.toArgb())
         setStroke((3 * density).toInt(), Palette.Void.toArgb())
-        setSize((16 * density).toInt(), (16 * density).toInt())
+        setSize((sizeDp * density).toInt(), (sizeDp * density).toInt())
     }
     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
     infoWindow = null
