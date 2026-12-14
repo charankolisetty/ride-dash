@@ -4,7 +4,7 @@
   "chargers": {
     "portable": { "name": "Portable", "minutes20To80": 300, "note": "The 1.3 kW portable charger that comes with standard variants." },
     "onboard": { "name": "On board", "minutes20To80": 240, "note": "The bike's own 1.6 kW charger, with just a cable to a wall socket." },
-    "boost": { "name": "Boost", "minutes20To80": 120, "note": "3.2 kW, with the boost charger and the bike's own charger working together." },
+    "boost": { "name": "Boost", "minutes20To80": 150, "note": "The Boost charger, given at purchase instead of the standard charger on some bikes." },
     "supernova6": { "name": "Supernova 6 kW", "minutes20To80": 120, "estimate": true, "paidPerUnit": false, "note": "A rough guess. The station and the bike set the real speed." },
     "supernova12": { "name": "Supernova 12 kW", "minutes20To80": 60, "paidPerUnit": false, "note": "Fast DC charging at Ultraviolette stations." },
     "home": { "name": "Home charger", "minutes20To80": 300, "estimate": true, "note": "No published charge time for this bike, so this assumes a 1.3 kW charger." }
@@ -27,9 +27,9 @@
     {
       "id": "x47", "name": "X47 Crossover", "massKg": 210, "dragArea": 0.55,
       "variants": [
-        { "id": "original", "name": "Original", "batteryKwh": 7.1, "chargers": ["portable", "supernova6", "supernova12"] },
+        { "id": "original", "name": "Original", "batteryKwh": 7.1, "chargers": ["portable", "boost", "supernova6", "supernova12"] },
         { "id": "original-plus", "name": "Original+", "batteryKwh": 7.1, "chargers": ["boost", "onboard", "supernova6", "supernova12"] },
-        { "id": "recon", "name": "Recon", "batteryKwh": 10.3, "chargers": ["portable", "supernova6", "supernova12"] },
+        { "id": "recon", "name": "Recon", "batteryKwh": 10.3, "chargers": ["portable", "boost", "supernova6", "supernova12"] },
         { "id": "recon-plus", "name": "Recon+", "batteryKwh": 10.3, "chargers": ["boost", "onboard", "supernova6", "supernova12"] }
       ]
     },
