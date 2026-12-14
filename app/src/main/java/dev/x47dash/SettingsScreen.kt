@@ -71,6 +71,7 @@ fun SettingsScreen(
     var phoneInHolder by remember { mutableStateOf(Prefs.phoneInHolder(activity)) }
     var orientation by remember { mutableStateOf(Prefs.orientation(activity)) }
     var speedAlertKmh by remember { mutableIntStateOf(Prefs.speedAlertKmh(activity)) }
+    var speedometerPercent by remember { mutableIntStateOf(Prefs.speedometerPercent(activity)) }
     val checks = remember(refreshKey) { setupChecks(activity) }
     var bikeVersion by remember { mutableIntStateOf(0) }
     val bike = remember(bikeVersion) { Bikes.current(activity) }
@@ -148,6 +149,17 @@ fun SettingsScreen(
         }
         Text("Above this speed, in ${if (useMiles) "mph" else "km/h"}, the ring turns red and a chime plays once.", color = Palette.Fog, fontSize = 14.sp)
 
+        SectionTitle("Match bike speedometer")
+        OptionPills(SPEEDOMETER_OPTIONS, speedometerPercent, { percent -> if (percent == 0) "Off" else "+$percent%" }) { percent ->
+            speedometerPercent = percent
+            Prefs.setSpeedometerPercent(activity, percent)
+        }
+        Text(
+            "Bike speedometers read a little high on purpose. Ride at a steady speed, compare the bike with the app, and pick the difference. Only the live speed changes. Rides, top speeds and distances stay true GPS.",
+            color = Palette.Fog,
+            fontSize = 14.sp,
+        )
+
         SectionTitle("Ride start")
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Palette.Graphite).padding(18.dp),
@@ -218,6 +230,7 @@ fun SettingsScreen(
 }
 
 private val SPEED_ALERT_OPTIONS = listOf(0, 60, 80, 100, 120)
+private val SPEEDOMETER_OPTIONS = listOf(0, 4, 6, 8, 10)
 private val CURRENCIES = listOf("₹", "$", "€", "£")
 
 @OptIn(ExperimentalLayoutApi::class)

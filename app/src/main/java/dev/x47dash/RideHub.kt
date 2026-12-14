@@ -18,6 +18,8 @@ data class RideState(
     val modelWhSoFar: Double = 0.0,
     val hasGpsFix: Boolean = false,
     val speedKmh: Float = 0f,
+    /** What the speedometer shows: GPS speed, filled in between fixes from the motion sensors once that is learned. */
+    val displaySpeedKmh: Float = 0f,
     val topSpeedKmh: Float = 0f,
     val distanceMeters: Double = 0.0,
     val headingDegrees: Float? = null,
@@ -62,7 +64,7 @@ object Prefs {
 
     fun setAccentIndex(context: Context, index: Int) = store(context).edit().putInt("accent", index).apply()
 
-    fun autoStart(context: Context) = store(context).getBoolean("auto_start", true)
+    fun autoStart(context: Context) = store(context).getBoolean("auto_start", false)
 
     fun setAutoStart(context: Context, enabled: Boolean) = store(context).edit().putBoolean("auto_start", enabled).apply()
 
@@ -127,6 +129,11 @@ object Prefs {
     fun currency(context: Context) = store(context).getString("currency", "₹") ?: "₹"
 
     fun setCurrency(context: Context, symbol: String) = store(context).edit().putString("currency", symbol).apply()
+
+    /** How much higher the bike's own speedometer reads than true speed, in percent. Only the live display uses it. */
+    fun speedometerPercent(context: Context) = store(context).getInt("speedometer_percent", 0)
+
+    fun setSpeedometerPercent(context: Context, percent: Int) = store(context).edit().putInt("speedometer_percent", percent).apply()
 
     fun phoneInHolder(context: Context) = store(context).getBoolean("phone_in_holder", false)
 

@@ -86,6 +86,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val MAX_RING_SPEED_KMH = 160f
+// The speed now updates about ten times a second, so a short ease only smooths the digits.
+private const val SPEED_EASE_MILLIS = 150
+private val FULL_LAYOUT_MIN_HEIGHT = 720.dp
 private const val LAUNCH_FLASH_MILLIS = 6_000L
 private const val HOLD_TO_END_MILLIS = 1_200
 private const val EMPTY_VALUE = "N/A"
@@ -121,7 +124,9 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     val tripStatus by RideHub.tripStatus.collectAsState()
     val capacityWh = remember { BatteryTracker.capacityWh(activity) }
     val liveBattery = anchor?.let { known -> BatteryTracker.livePercent(known, ride.modelWhSoFar, capacityWh) }
-    val overLimit = speedAlertKmh > 0 && ride.speedKmh > speedAlertKmh
+    val speedometerFactor = remember { 1f + Prefs.speedometerPercent(activity) / 100f }
+    val shownKmh = ride.displaySpeedKmh * speedometerFactor
+    val overLimit = speedAlertKmh > 0 && shownKmh > speedAlertKmh
     var showBatteryUpdate by remember { mutableStateOf(false) }
     if (showBatteryUpdate) {
         LogBatteryDialog(onDismiss = { showBatteryUpdate = false }, startsAsCharged = false) { readings ->
@@ -141,8 +146,9 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     val rideActions = @Composable { RideActions(activity) { showBatteryUpdate = true } }
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
-        val landscape = maxWidth > maxHeight * 1.3f && maxHeight < 520.dp
-        val compact = !landscape && maxHeight < 520.dp
+        val landscape = isSideBySide(maxWidth, maxHeight) && maxHeight < 520.dp
+        // The full layout with the speed ring needs about 720 dp; split screen and short windows get the stacked one.
+        val compact = !landscape && maxHeight < FULL_LAYOUT_MIN_HEIGHT
         when {
             landscape -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(
@@ -150,7 +156,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                     verticalArrangement = Arrangement.SpaceEvenly,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.55f))
+                    SpeedRing(ride, shownKmh, overLimit, Modifier.fillMaxHeight(0.55f))
                     LeanGauge(ride, Modifier.fillMaxWidth(0.75f))
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
@@ -160,21 +166,25 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                     rideActions()
                 }
             }
-            compact -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    SpeedRing(ride, overLimit, Modifier.fillMaxHeight(0.95f))
-                    Spacer(Modifier.width(20.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Stat("Lean", leanWords(ride.leanDegrees), valueSize = 30.sp)
-                        if (launch != null) {
-                            Stat(launch.label, "%.1f".format(launch.seconds), "s", valueColor = LocalAccent.current.end)
-                        } else {
-                            Stat("Distance", LocalUnits.current.distanceNumber(ride.distanceMeters / 1000), LocalUnits.current.distanceUnit)
-                        }
-                        Stat("Ride time", rideTimeText(ride, nowMillis))
+            compact -> {
+                val roomy = maxHeight >= 520.dp
+                val showStats = maxHeight >= 240.dp
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (roomy) 14.dp else 8.dp)) {
+                    if (roomy) TurnPanel(nextTurn, activity::openMaps)
+                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        PlainSpeed(
+                            ride,
+                            shownKmh,
+                            overLimit,
+                            Modifier.weight(0.85f).fillMaxHeight(),
+                            footnote = if (showStats) null else "${LocalUnits.current.distance(ride.distanceMeters / 1000)}, ${rideTimeText(ride, nowMillis)}",
+                        )
+                        LeanGauge(ride, Modifier.weight(1.15f), compact = true)
                     }
+                    if (showStats) tripOrStats()
+                    if (roomy) nowPlaying?.let { playing -> MusicPill(playing) }
+                    RideActions(activity, buttonHeight = if (roomy) 60.dp else 48.dp) { showBatteryUpdate = true }
                 }
-                rideActions()
             }
             else -> Column(
                 Modifier.fillMaxSize(),
@@ -182,7 +192,7 @@ private fun RideView(activity: MainActivity, ride: RideState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 TurnPanel(nextTurn, activity::openMaps)
-                SpeedRing(ride, overLimit, Modifier.fillMaxWidth(0.78f))
+                SpeedRing(ride, shownKmh, overLimit, Modifier.fillMaxWidth(0.78f))
                 LeanGauge(ride)
                 tripOrStats()
                 nowPlaying?.let { playing -> MusicPill(playing) }
@@ -192,12 +202,36 @@ private fun RideView(activity: MainActivity, ride: RideState) {
     }
 }
 
+/** Speed as large plain numbers, for split screen where the ring would crowd out everything else. */
 @Composable
-private fun SpeedRing(ride: RideState, overLimit: Boolean, modifier: Modifier) {
+private fun PlainSpeed(ride: RideState, shownKmh: Float, overLimit: Boolean, modifier: Modifier, footnote: String? = null) {
+    val units = LocalUnits.current
+    val speed by animateFloatAsState(shownKmh, tween(SPEED_EASE_MILLIS, easing = LinearEasing), label = "speed")
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        val numberSize = with(LocalDensity.current) { minOf(maxHeight * 0.55f, maxWidth * 0.5f).toSp() }
+        Column {
+            Text(
+                units.speedValue(speed).roundToInt().toString(),
+                style = numberStyle(numberSize, FontWeight.Bold),
+                color = if (overLimit) Palette.Signal else Palette.Paper,
+                maxLines = 1,
+            )
+            Text(
+                if (ride.hasGpsFix) units.speedUnit else "Finding GPS",
+                color = if (ride.hasGpsFix) Palette.Fog else LocalAccent.current.end,
+                fontSize = 15.sp,
+            )
+            if (footnote != null) Text(footnote, color = Palette.Paper, fontSize = 15.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SpeedRing(ride: RideState, shownKmh: Float, overLimit: Boolean, modifier: Modifier) {
     val accent = LocalAccent.current.let { chosen ->
         if (overLimit) chosen.copy(start = Palette.Signal, end = Palette.Signal) else chosen
     }
-    val speed by animateFloatAsState(ride.speedKmh, tween(900, easing = LinearEasing), label = "speed")
+    val speed by animateFloatAsState(shownKmh, tween(SPEED_EASE_MILLIS, easing = LinearEasing), label = "speed")
     // One sweep of the ring when a ride starts, like an instrument cluster waking up.
     val intro = remember { Animatable(0f) }
     val reduceMotion = rememberReduceMotion()
@@ -268,12 +302,12 @@ private const val GAUGE_LEAN_LIMIT = 60f
  * it leans. Ticks mark 15, 30 and 45 degrees each way, and small dots mark this ride's furthest lean on each side.
  */
 @Composable
-private fun LeanGauge(ride: RideState, modifier: Modifier = Modifier) {
+private fun LeanGauge(ride: RideState, modifier: Modifier = Modifier, compact: Boolean = false) {
     val accent = LocalAccent.current
     val textMeasurer = rememberTextMeasurer()
     val lean by animateFloatAsState(ride.leanDegrees, androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 300f), label = "lean")
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.fillMaxWidth(0.82f).aspectRatio(2.5f)) {
+        Canvas(if (compact) Modifier.fillMaxWidth().aspectRatio(2.2f) else Modifier.fillMaxWidth(0.82f).aspectRatio(2.5f)) {
             val labelRoom = 20.dp.toPx()
             val pivot = Offset(size.width / 2, size.height - 6.dp.toPx())
             val radius = minOf(size.width / 2, size.height) - labelRoom
@@ -307,11 +341,13 @@ private fun LeanGauge(ride: RideState, modifier: Modifier = Modifier) {
             drawLine(Palette.Paper, pivot, pointAt(shown, radius - stroke * 1.4f), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
             drawCircle(Palette.Paper, 6.dp.toPx(), pivot)
         }
-        Text(leanWords(lean), style = numberStyle(28.sp), color = Palette.Paper)
+        Text(leanWords(lean), style = numberStyle(if (compact) 22.sp else 28.sp), color = Palette.Paper)
         Text(
-            "Furthest this ride: ${ride.maxLeanLeft.roundToInt()}° left, ${ride.maxLeanRight.roundToInt()}° right",
+            if (compact) "Max ${ride.maxLeanLeft.roundToInt()}° L, ${ride.maxLeanRight.roundToInt()}° R"
+            else "Furthest this ride: ${ride.maxLeanLeft.roundToInt()}° left, ${ride.maxLeanRight.roundToInt()}° right",
             color = Palette.Fog,
-            fontSize = 13.sp,
+            fontSize = if (compact) 12.sp else 13.sp,
+            maxLines = 1,
         )
     }
 }
@@ -502,11 +538,11 @@ private fun MediaButton(glyph: MediaGlyph, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RideActions(activity: MainActivity, onUpdateBattery: () -> Unit) {
+private fun RideActions(activity: MainActivity, buttonHeight: Dp = 60.dp, onUpdateBattery: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        HoldToEndButton(Modifier.weight(1f)) { activity.stopRide() }
-        RoundIconButton(Icons.Filled.Edit, "Update battery", onUpdateBattery, diameter = 60.dp)
-        RoundIconButton(Icons.Filled.Place, "Open Google Maps", activity::openMaps, diameter = 60.dp)
+        HoldToEndButton(Modifier.weight(1f).height(buttonHeight)) { activity.stopRide() }
+        RoundIconButton(Icons.Filled.Edit, "Update battery", onUpdateBattery, diameter = buttonHeight)
+        RoundIconButton(Icons.Filled.Place, "Open Google Maps in split screen", activity::openMaps, diameter = buttonHeight)
     }
 }
 
@@ -518,7 +554,6 @@ private fun HoldToEndButton(modifier: Modifier, onHold: () -> Unit) {
     val scope = rememberCoroutineScope()
     Box(
         modifier
-            .height(60.dp)
             .clip(RoundedCornerShape(30.dp))
             .background(Palette.Graphite)
             .pointerInput(Unit) {

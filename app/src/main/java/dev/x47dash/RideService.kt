@@ -99,6 +99,8 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private val toneGenerator by lazy { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }
 
     private var speedGate = SpeedGate()
+    private var speedPredictor = SpeedPredictor()
+    private var predictSpeed = false
     private val launchDetector = LaunchDetector()
     private val samples = mutableListOf<SpeedSample>()
     private var lastMotionNanos = 0L
@@ -187,6 +189,8 @@ class RideService : Service(), LocationListener, SensorEventListener {
         previousBearing = null
         gpsLeanDegrees = null
         speedGate = SpeedGate()
+        speedPredictor = SpeedPredictor()
+        predictSpeed = Prefs.phoneInHolder(this)
         launchDetector.reset()
         samples.clear()
         lastMotionNanos = SystemClock.elapsedRealtimeNanos()
@@ -255,6 +259,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         speedMps = speedKmh / 3.6f
         val fixNanos = location.elapsedRealtimeNanos
         lastFixNanos = fixNanos
+        speedPredictor.onGpsFix(SystemClock.elapsedRealtimeNanos(), speedKmh)
         launchDetector.onFix(fixNanos, speedKmh).forEach { (target, seconds) -> recordLaunch(target, seconds) }
         longitudinalMeter.onFix(fixNanos, speedKmh)?.let { force ->
             if (abs(force) <= MAX_PLAUSIBLE_LONGITUDINAL_G) latestLongitudinalG = force
@@ -293,6 +298,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
             maxBrakingG = max(state.maxBrakingG, -latestLongitudinalG),
             hasGpsFix = true,
             speedKmh = speedKmh,
+            displaySpeedKmh = if (predictSpeed) speedPredictor.speedKmh else speedKmh,
             topSpeedKmh = max(state.topSpeedKmh, speedKmh),
             distanceMeters = distance,
             headingDegrees = if (location.hasBearing() && speedKmh > 5f) location.bearing else state.headingDegrees,
@@ -424,6 +430,11 @@ class RideService : Service(), LocationListener, SensorEventListener {
             }
             Sensor.TYPE_LINEAR_ACCELERATION -> {
                 if (sqrt(dot(event.values, event.values)) > MOTION_ACCELERATION) noteMotion()
+                if (predictSpeed && hasGravity) {
+                    val up = upUnitVector()
+                    val vertical = dot(event.values, up)
+                    speedPredictor.onAcceleration(now, FloatArray(3) { axis -> event.values[axis] - vertical * up[axis] })
+                }
             }
         }
         publishSensors(now)
@@ -470,6 +481,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         val combinedG = sqrt(latestLongitudinalG * latestLongitudinalG + smoothedCorneringG * smoothedCorneringG)
         RideHub.ride.value = state.copy(
             leanDegrees = if (steady) smoothedLean else 0f,
+            displaySpeedKmh = if (predictSpeed) speedPredictor.speedKmh else state.speedKmh,
             maxLeanLeft = if (countsForMax) max(state.maxLeanLeft, smoothedLean) else state.maxLeanLeft,
             maxLeanRight = if (countsForMax) max(state.maxLeanRight, -smoothedLean) else state.maxLeanRight,
             maxCorneringG = if (countsForMax) max(state.maxCorneringG, smoothedCorneringG) else state.maxCorneringG,

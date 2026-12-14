@@ -160,7 +160,7 @@ fun HomeView(activity: MainActivity, onOpenSettings: () -> Unit, onOpenRide: (Ri
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        if (maxWidth > maxHeight * 1.3f) {
+        if (isSideBySide(maxWidth, maxHeight)) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Column(
                     Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),

@@ -1,5 +1,8 @@
 package dev.x47dash
 
+import kotlin.math.abs
+import kotlin.math.sqrt
+
 /**
  * Turns raw GPS speed into the speed the rider sees. Standing still, GPS speed drifts between about 0 and 6 km/h,
  * so the bike only counts as moving once it clearly is, and drops back to 0 when the motion sensors say it stopped.
@@ -131,5 +134,76 @@ class LaunchDetector {
         val kmhPerNano = gainedKmh / (next.nanos - later.nanos)
         val start = later.nanos - ((later.speedKmh - earlier.speedKmh) / kmhPerNano).toLong()
         return start.coerceIn(earlier.nanos, later.nanos)
+    }
+}
+
+/**
+ * Fills the second between GPS fixes with the phone's own acceleration along the direction of travel, so a quick burst
+ * or hard braking shows at once instead of a second or two later. Which way is forward inside the phone is learned by
+ * comparing its acceleration with how GPS speed changed. Until that is learned, it simply shows GPS speed.
+ */
+class SpeedPredictor {
+    companion object {
+        private const val MIN_LEARNING_ACCELERATION = 0.8f
+        const val LEARNED_AFTER_EVENTS = 6
+        private const val MIN_GAP_SECONDS = 0.3f
+        private const val MAX_GAP_SECONDS = 2.5f
+        private const val MAX_STEP_SECONDS = 0.1f
+        private const val MAX_LEAD_KMH = 25f
+        // GPS speed arrives a little late, so each fix pulls the estimate halfway rather than snapping back to it.
+        private const val GPS_WEIGHT = 0.5f
+    }
+
+    private val forwardSum = FloatArray(3)
+    private val windowSum = FloatArray(3)
+    private var windowSamples = 0
+    private var learningEvents = 0
+    private var lastFixNanos = 0L
+    private var lastFixKmh = 0f
+    private var lastSampleNanos = 0L
+    private var predictedKmh = 0f
+
+    val isLearned get() = learningEvents >= LEARNED_AFTER_EVENTS
+
+    val speedKmh get() = if (isLearned) predictedKmh else lastFixKmh
+
+    /** [horizontal] is the phone's acceleration with gravity removed and flattened to the road, in m/s², phone axes. */
+    fun onAcceleration(nanos: Long, horizontal: FloatArray) {
+        for (axis in 0..2) windowSum[axis] += horizontal[axis]
+        windowSamples++
+        if (isLearned && lastFixKmh > 0f && lastSampleNanos != 0L) {
+            val seconds = ((nanos - lastSampleNanos) / 1_000_000_000f).coerceIn(0f, MAX_STEP_SECONDS)
+            val norm = sqrt(forwardSum[0] * forwardSum[0] + forwardSum[1] * forwardSum[1] + forwardSum[2] * forwardSum[2])
+            if (norm > 0f) {
+                val forward = (horizontal[0] * forwardSum[0] + horizontal[1] * forwardSum[1] + horizontal[2] * forwardSum[2]) / norm
+                predictedKmh = (predictedKmh + forward * seconds * 3.6f)
+                    .coerceIn(maxOf(0f, lastFixKmh - MAX_LEAD_KMH), lastFixKmh + MAX_LEAD_KMH)
+            }
+        }
+        lastSampleNanos = nanos
+    }
+
+    fun onGpsFix(nanos: Long, kmh: Float) {
+        if (lastFixNanos != 0L && windowSamples > 0) {
+            val gapSeconds = (nanos - lastFixNanos) / 1_000_000_000f
+            if (gapSeconds in MIN_GAP_SECONDS..MAX_GAP_SECONDS) {
+                val gpsAcceleration = (kmh - lastFixKmh) / 3.6f / gapSeconds
+                if (abs(gpsAcceleration) >= MIN_LEARNING_ACCELERATION) {
+                    val direction = if (gpsAcceleration > 0f) 1f else -1f
+                    for (axis in 0..2) forwardSum[axis] += windowSum[axis] / windowSamples * direction
+                    learningEvents++
+                }
+            }
+        }
+        for (axis in 0..2) windowSum[axis] = 0f
+        windowSamples = 0
+        val wasStill = lastFixKmh == 0f
+        lastFixNanos = nanos
+        lastFixKmh = kmh
+        predictedKmh = when {
+            kmh == 0f -> 0f
+            wasStill -> kmh
+            else -> predictedKmh + (kmh - predictedKmh) * GPS_WEIGHT
+        }
     }
 }

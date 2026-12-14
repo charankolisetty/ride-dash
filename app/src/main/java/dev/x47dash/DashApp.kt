@@ -30,6 +30,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
@@ -146,7 +149,8 @@ fun DashApp(activity: MainActivity) {
     ) {
         CompositionLocalProvider(LocalAccent provides accent, LocalUnits provides units) {
             Surface(Modifier.fillMaxSize(), color = Palette.Void) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                val previewHeight = activity.intent.getIntExtra("height", 0)
+                Box((if (previewHeight > 0) Modifier.wrapContentHeight(Alignment.Top, unbounded = true).fillMaxWidth().height(previewHeight.dp) else Modifier.fillMaxSize()).windowInsetsPadding(WindowInsets.safeDrawing)) {
                     val summary = finishedRide
                     val current = pushed
                     when {
@@ -198,7 +202,7 @@ fun DashApp(activity: MainActivity) {
                                 }
                             }
                             // Sideways, a bottom bar would take a fifth of the height, so the tabs move to a rail on the left.
-                            if (maxWidth > maxHeight * 1.3f) {
+                            if (isSideBySide(maxWidth, maxHeight)) {
                                 Row(Modifier.fillMaxSize()) {
                                     SideTabs(tab) { chosen -> tab = chosen }
                                     Box(Modifier.weight(1f)) { tabContent() }

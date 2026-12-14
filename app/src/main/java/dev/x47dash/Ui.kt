@@ -230,3 +230,7 @@ fun ConfirmDialog(
 fun SeeAllButton(total: Int, onClick: () -> Unit) {
     ActionPill("See all ($total)", onClick, Modifier.fillMaxWidth())
 }
+
+/** Two columns only on a genuinely wide window; a short split screen window on a phone is still narrow. */
+fun isSideBySide(maxWidth: androidx.compose.ui.unit.Dp, maxHeight: androidx.compose.ui.unit.Dp) =
+    maxWidth >= 600.dp && maxWidth > maxHeight * 1.3f

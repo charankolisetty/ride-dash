@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Rotate90DegreesCcw
@@ -155,19 +156,21 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
             ActionPill("Share GPX", { GpxExport.share(context, ride) }, Modifier.weight(1f))
             if (onDelete != null) RoundIconButton(Icons.Filled.Delete, "Delete ride", { confirmDelete = true }, onCard = true, tint = Palette.Signal)
         }
-        if (onDone != null) {
-            ActionPill("Done", onDone, Modifier.fillMaxWidth().height(60.dp), PillStyle.Accent)
-        }
         Spacer(Modifier.height(8.dp))
     }
+    val doneButton = @Composable {
+        if (onDone != null) ActionPill("Done", onDone, Modifier.fillMaxWidth().height(60.dp), PillStyle.Accent, Icons.Filled.Check)
+    }
+    if (onDone != null) androidx.activity.compose.BackHandler(onBack = onDone)
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)) {
-        if (maxWidth > maxHeight * 1.3f) {
+        if (isSideBySide(maxWidth, maxHeight)) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     header()
                     RouteTrace(ride.route, Modifier.fillMaxWidth().weight(1f), expandable = true)
                     heroRow()
+                    doneButton()
                 }
                 Column(
                     Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
@@ -175,11 +178,17 @@ fun RideDetailScreen(ride: RideRecord, onBack: () -> Unit, onDone: (() -> Unit)?
                 ) { sections() }
             }
         } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                header()
-                RouteTrace(ride.route, Modifier.fillMaxWidth(), height = 240.dp, expandable = true)
-                heroRow()
-                sections()
+            Column(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    header()
+                    RouteTrace(ride.route, Modifier.fillMaxWidth(), height = 240.dp, expandable = true)
+                    heroRow()
+                    sections()
+                }
+                if (onDone != null) {
+                    Spacer(Modifier.height(12.dp))
+                    doneButton()
+                }
             }
         }
     }
