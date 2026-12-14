@@ -48,6 +48,8 @@ object BatteryTracker {
     private const val GRAVITY = 9.81
     private const val SMOOTHING_RADIUS = 2
     private const val MAX_LEARNING_GAP_MILLIS = 8 * 3_600_000L
+    // ponytail: measured on one X47, 4% lost over 60 parked hours; make it a learned value if other bikes differ.
+    const val PARKED_DRAIN_PERCENT_PER_DAY = 1.5
 
     private fun file(context: Context) = File(context.filesDir, "battery_log.json")
 
@@ -156,6 +158,17 @@ object BatteryTracker {
     fun livePercent(anchor: BatteryAnchor, modelWhSoFar: Double, capacityWh: Double) =
         (anchor.percent - (modelWhSoFar - anchor.modelWhAtAnchor) * anchor.factor / capacityWh * 100).toFloat().coerceIn(0f, 100f)
 
+    /** Battery lost sitting parked between two moments: the time not spent riding, at the bike's standby drain. */
+    fun parkedDrainPercent(fromMillis: Long, toMillis: Long, rides: List<RideRecord>): Double {
+        val ridingMillis = rides.sumOf { ride ->
+            val start = maxOf(ride.startedAtMillis, fromMillis)
+            val end = minOf(ride.startedAtMillis + ride.durationMillis, toMillis)
+            (end - start).coerceAtLeast(0L)
+        }
+        val parkedMillis = (toMillis - fromMillis - ridingMillis).coerceAtLeast(0L)
+        return parkedMillis / 86_400_000.0 * PARKED_DRAIN_PERCENT_PER_DAY
+    }
+
     private fun straddles(ride: RideRecord, atMillis: Long) =
         atMillis > ride.startedAtMillis && atMillis < ride.startedAtMillis + ride.durationMillis
 
@@ -171,7 +184,8 @@ object BatteryTracker {
             if (rides.any { ride -> straddles(ride, previous.atMillis) || straddles(ride, reading.atMillis) }) return@mapIndexed reading to null
             val factor = calibrate(context, rides, log.subList(0, index)).factor
             val inBetween = rides.filter { ride -> ride.startedAtMillis in previous.atMillis until reading.atMillis }
-            val expected = previous.percent - inBetween.sumOf { ride -> ridePercent(context, ride, factor).toDouble() }
+            val expected = previous.percent - inBetween.sumOf { ride -> ridePercent(context, ride, factor).toDouble() } -
+                parkedDrainPercent(previous.atMillis, reading.atMillis, inBetween)
             reading to expected.coerceIn(0.0, 100.0).toFloat()
         }
     }
@@ -208,7 +222,8 @@ object BatteryTracker {
         val calibration = calibrate(context, rides)
         val since = rides.filter { ride -> ride.startedAtMillis >= latest.atMillis }
         val usedPercent = since.sumOf { ride -> ridePercent(context, ride, calibration.factor).toDouble() }
-        val percentNow = (latest.percent - usedPercent).coerceIn(0.0, 100.0).toFloat()
+        val parkedPercent = parkedDrainPercent(latest.atMillis, System.currentTimeMillis(), since)
+        val percentNow = (latest.percent - usedPercent - parkedPercent).coerceIn(0.0, 100.0).toFloat()
         val whPerKm = calibration.whPerKm ?: personalModelWhPerKm(rides, calibration.factor)
         val rangeKm = (percentNow / 100 * capacityWh(context) / whPerKm).toFloat()
         return BatteryEstimate(percentNow, rangeKm, whPerKm.toFloat(), calibration.cycles, latest, calibration.factor)

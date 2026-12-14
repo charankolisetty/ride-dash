@@ -85,7 +85,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
     private var smoothedLean = 0f
     private val longitudinalMeter = LongitudinalG()
     private var latestLongitudinalG = 0f
-    private var smoothedCorneringG = 0f
+    private var smoothedSidewaysG = 0f
     private var handlingUntilNanos = 0L
     private var previousBearing: Float? = null
     private var previousBearingNanos = 0L
@@ -184,7 +184,7 @@ class RideService : Service(), LocationListener, SensorEventListener {
         smoothedLean = 0f
         longitudinalMeter.reset()
         latestLongitudinalG = 0f
-        smoothedCorneringG = 0f
+        smoothedSidewaysG = 0f
         handlingUntilNanos = 0L
         previousBearing = null
         gpsLeanDegrees = null
@@ -199,14 +199,22 @@ class RideService : Service(), LocationListener, SensorEventListener {
         lastEnergyKmh = null
         lastTripCheckMillis = 0L
         val savedRides = RideStore.loadAll(this)
+        // The battery estimate is taken before the continued ride is removed, so its energy is already counted.
         RideHub.batteryAnchor.value = BatteryTracker.estimate(this, savedRides)?.let { estimate ->
             BatteryAnchor(estimate.percentNow, 0.0, estimate.factor)
         }
+        val continued = rideToContinue(savedRides, System.currentTimeMillis())
+        continued?.let { ride ->
+            RideStore.delete(this, ride.startedAtMillis)
+            route.addAll(ride.route)
+            samples.addAll(ride.samples)
+        }
         tripBaselineKm = Prefs.tripPlan(this)?.let { plan ->
-            savedRides.filter { ride -> ride.startedAtMillis >= plan.startedAtMillis }.sumOf { ride -> ride.distanceMeters } / 1000
+            savedRides.filter { ride -> ride !== continued && ride.startedAtMillis >= plan.startedAtMillis }.sumOf { ride -> ride.distanceMeters } / 1000
         } ?: 0.0
         RideHub.tripStatus.value = null
-        RideHub.ride.value = RideState(isRiding = true, startedAtMillis = System.currentTimeMillis())
+        RideHub.finishedRide.value = null
+        RideHub.ride.value = continued?.resumedState() ?: RideState(isRiding = true, startedAtMillis = System.currentTimeMillis())
         locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, this, Looper.getMainLooper())
         listOf(Sensor.TYPE_GRAVITY, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_LINEAR_ACCELERATION).forEach { type ->
             sensorManager.getDefaultSensor(type)?.let { sensor ->
@@ -464,9 +472,9 @@ class RideService : Service(), LocationListener, SensorEventListener {
                 .coerceIn(-MAX_PLAUSIBLE_LEAN, MAX_PLAUSIBLE_LEAN)
         }
         smoothedLean += (target - smoothedLean) * 0.06f
-        // The same balance gives the sideways pull of a corner: speed x yaw rate, in G.
-        val corneringG = if (freshSpeedMps < MIN_LEAN_SPEED_MPS) 0f else abs(freshSpeedMps * yawRate / GRAVITY).coerceAtMost(MAX_PLAUSIBLE_G)
-        smoothedCorneringG += (corneringG - smoothedCorneringG) * 0.06f
+        // Sideways pull is speed x yaw rate. Smoothed with its sign, so steering wobbles left and right cancel instead of adding up.
+        val sidewaysG = if (freshSpeedMps < MIN_LEAN_SPEED_MPS) 0f else (freshSpeedMps * yawRate / GRAVITY).coerceIn(-MAX_PLAUSIBLE_G, MAX_PLAUSIBLE_G)
+        smoothedSidewaysG += (sidewaysG - smoothedSidewaysG) * 0.06f
     }
 
     private fun publishSensors(nowNanos: Long) {
@@ -478,13 +486,14 @@ class RideService : Service(), LocationListener, SensorEventListener {
         val gpsLean = gpsLeanDegrees?.takeIf { nowNanos - gpsLeanNanos < GPS_LEAN_FRESH_NANOS }
         val leanConfirmed = steady && gpsLean != null && abs(smoothedLean - gpsLean) < GPS_LEAN_AGREEMENT_DEGREES
         val countsForMax = state.speedKmh > MAX_COUNTED_SPEED_KMH && leanConfirmed
-        val combinedG = sqrt(latestLongitudinalG * latestLongitudinalG + smoothedCorneringG * smoothedCorneringG)
+        val corneringG = abs(smoothedSidewaysG)
+        val combinedG = sqrt(latestLongitudinalG * latestLongitudinalG + corneringG * corneringG)
         RideHub.ride.value = state.copy(
             leanDegrees = if (steady) smoothedLean else 0f,
             displaySpeedKmh = if (predictSpeed) speedPredictor.speedKmh else state.speedKmh,
             maxLeanLeft = if (countsForMax) max(state.maxLeanLeft, smoothedLean) else state.maxLeanLeft,
             maxLeanRight = if (countsForMax) max(state.maxLeanRight, -smoothedLean) else state.maxLeanRight,
-            maxCorneringG = if (countsForMax) max(state.maxCorneringG, smoothedCorneringG) else state.maxCorneringG,
+            maxCorneringG = if (countsForMax) max(state.maxCorneringG, corneringG) else state.maxCorneringG,
             gForce = if (steady) combinedG.coerceAtMost(MAX_PLAUSIBLE_G) else 0f,
             maxGForce = if (steady && combinedG <= MAX_PLAUSIBLE_G) max(state.maxGForce, combinedG) else state.maxGForce,
         )

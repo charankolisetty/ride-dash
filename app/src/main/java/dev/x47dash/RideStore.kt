@@ -121,3 +121,26 @@ object RideStore {
         )
     }
 }
+
+/** A ride ended less than this long ago is picked up again, so a quick stop does not split one ride in two. */
+const val CONTINUE_RIDE_WITHIN_MILLIS = 5 * 60_000L
+
+fun rideToContinue(rides: List<RideRecord>, nowMillis: Long): RideRecord? =
+    rides.maxByOrNull { ride -> ride.startedAtMillis }
+        ?.takeIf { ride -> nowMillis - (ride.startedAtMillis + ride.durationMillis) in 0..CONTINUE_RIDE_WITHIN_MILLIS }
+
+fun RideRecord.resumedState() = RideState(
+    isRiding = true,
+    startedAtMillis = startedAtMillis,
+    movingMillis = movingMillis ?: 0L,
+    topSpeedKmh = topSpeedKmh,
+    distanceMeters = distanceMeters,
+    maxLeanLeft = maxLeanLeft,
+    maxLeanRight = maxLeanRight,
+    maxGForce = maxGForce,
+    maxAccelerationG = maxAccelerationG ?: 0f,
+    maxBrakingG = maxBrakingG ?: 0f,
+    maxCorneringG = maxCorneringG ?: 0f,
+    bestZeroTo60 = bestZeroTo60,
+    bestZeroTo100 = bestZeroTo100,
+)
